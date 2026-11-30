@@ -1813,3 +1813,100 @@ class TestReviewRequestQueue:
         result, _, _ = self._run(self.JOB, tmp_dir, bindir)
         assert "Review of #901 failed" in result.stderr
         assert not os.path.exists(attempts)
+
+
+class TestSyncTargetRepoHeals:
+    """scripts/sync-target-repo.sh runs unattended ahead of every review. A hard
+    reset right after a fetch leaves a zero-byte ref file; git then fails every
+    later fetch on it, the script exits 0 anyway, and each review is refused
+    for want of a worktree at the PR head."""
+
+    @staticmethod
+    def _git(cwd, *args):
+        subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            check=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.com",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.com",
+            },
+        )
+
+    def _setup(self, tmp_dir):
+        # BOT_DIR is found from the script's own location, so run a copy of
+        # scripts/ beside a config.json of its own pointing at a scratch repo.
+        bot = os.path.join(tmp_dir, "bot")
+        shutil.copytree(
+            SCRIPT_DIR,
+            os.path.join(bot, "scripts"),
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        upstream = os.path.join(tmp_dir, "upstream.git")
+        target = os.path.join(tmp_dir, "target")
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", upstream], check=True
+        )
+        subprocess.run(["git", "init", "-q", "-b", "main", target], check=True)
+        self._git(target, "commit", "-q", "--allow-empty", "-m", "one")
+        self._git(target, "remote", "add", "upstream", upstream)
+        self._git(target, "push", "-q", "upstream", "main")
+        # Same URL for origin: the script then skips its push.
+        self._git(target, "remote", "add", "origin", upstream)
+        self._git(target, "fetch", "-q", "upstream")
+        with open(os.path.join(bot, "config.json"), "w") as f:
+            json.dump(
+                {
+                    "project": {
+                        "name": "t",
+                        "org": "o",
+                        "prRepository": "o/t",
+                        "issueRepository": "o/t",
+                        "defaultBranch": "main",
+                        "targetRepoPath": target,
+                    },
+                    "reviewer": {"username": "r"},
+                },
+                f,
+            )
+        return bot, upstream, target
+
+    def _sync(self, bot):
+        return subprocess.run(
+            [os.path.join(bot, "scripts", "sync-target-repo.sh")],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_an_empty_ref_does_not_stop_the_fetch(self, tmp_dir):
+        bot, upstream, target = self._setup(tmp_dir)
+        queue = os.path.join(target, ".git", "refs", "remotes", "upstream", "queue")
+        os.makedirs(queue)
+        broken = os.path.join(queue, "pr-1-abc")
+        open(broken, "w").close()
+        # A new commit upstream: the sync has to fetch it to get to it.
+        self._git(target, "commit", "-q", "--allow-empty", "-m", "two")
+        self._git(target, "push", "-q", "upstream", "HEAD:refs/heads/next")
+        self._git(upstream, "update-ref", "refs/heads/main", "refs/heads/next")
+
+        result = self._sync(bot)
+        assert result.returncode == 0, result.stderr
+        assert "Removing truncated git refs" in result.stdout
+        assert "WARNING" not in result.stderr, result.stderr
+        assert "synced to upstream/main" in result.stdout
+        head = subprocess.run(
+            ["git", "-C", target, "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout
+        want = subprocess.run(
+            ["git", "-C", upstream, "rev-parse", "main"], capture_output=True, text=True
+        ).stdout
+        assert head == want
+
+    def test_a_healthy_repo_is_left_alone(self, tmp_dir):
+        bot, _, _ = self._setup(tmp_dir)
+        result = self._sync(bot)
+        assert result.returncode == 0, result.stderr
+        assert "Removing truncated git refs" not in result.stdout
