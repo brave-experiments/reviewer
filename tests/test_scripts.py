@@ -1072,8 +1072,13 @@ class TestInstallSchedulesByGroup:
             ("remove-schedules", "remove-schedules.sh"),
             ("remove-schedules-review", "remove-schedules.sh --group review"),
         ):
+            # A trailing $(if $(INSTANCE),--instance $(INSTANCE)) selects one
+            # config; without it the recipe is the one it always was.
             assert re.search(
-                rf"^{target}:\n\t\./scripts/{re.escape(script)}$", makefile, re.M
+                rf"^{target}:\n\t\./scripts/{re.escape(script)}"
+                r"( \$\(if \$\(INSTANCE\),--instance \$\(INSTANCE\)\))?$",
+                makefile,
+                re.M,
             ), target
             assert re.search(rf"^\.PHONY:.* {target}( |$)", makefile, re.M), target
         assert not re.search(r"^(remove-)?schedules-(run|maintenance):", makefile, re.M)

@@ -50,6 +50,7 @@ from lib.load_config import (
     review_link_rules,
     review_propose_practices,
     review_verdict,
+    state_path,
 )
 from lib.org_gate import OrgGateError, split_prs
 from lib.pr_diff import NO_PATCH, fetch_pr_diff
@@ -84,9 +85,9 @@ _config = load_config()
 PR_REPO = require_config(_config, "project.prRepository")
 require_config(_config, "bestPractices.docsDir")
 BP_DOCS_DIR = resolve_docs_dir(_config, _BOT_DIR)
-ORG_MEMBERS_PATH = os.path.join(_BOT_DIR, ".ignore", "org-members.txt")
+ORG_MEMBERS_PATH = state_path("org-members.txt", base_dir=_BOT_DIR)
 TRUSTED_REVIEWERS_PATH = os.path.join(_BOT_DIR, "scripts", "trusted-reviewers.txt")
-CACHE_PATH = os.path.join(_BOT_DIR, ".ignore", "review-prs-cache.json")
+CACHE_PATH = state_path("review-prs-cache.json", base_dir=_BOT_DIR)
 DEFAULT_BRANCH = require_config(_config, "project.defaultBranch")
 BP_DIR = os.path.join(BP_DOCS_DIR, "best-practices")
 BP_LINK_BASE = f"https://github.com/{PR_REPO}/tree/{DEFAULT_BRANCH}/docs/best-practices"
@@ -113,7 +114,17 @@ def work_dir_base():
     rest of the PRs lose their worktree. Default somewhere on real disk and let
     a caller override.
     """
-    base = os.environ.get("REVIEW_PRS_WORK_DIR") or "/var/tmp/review-prs"
+    base = os.environ.get("REVIEW_PRS_WORK_DIR")
+    if not base:
+        # A named instance keeps its own, so the stale prune of one config's
+        # runs can never reach another's. "instances" does not start with
+        # "review-prs-", so the default instance's prune skips the whole tree.
+        named = os.environ.get("BOT_INSTANCE")
+        base = (
+            os.path.join("/var/tmp/review-prs", "instances", named)
+            if named
+            else "/var/tmp/review-prs"
+        )
     os.makedirs(base, exist_ok=True)
     return base
 
@@ -2089,17 +2100,24 @@ def process_pr(
     )
     if worktree_path:
         log(f"  Worktree created for PR #{pr_number}: {worktree_path}")
-    elif auto_mode:
+    elif auto_mode or os.environ.get("BOT_INSTANCE"):
         # The fallback reads the target checkout, which is on the default
         # branch, while the diff being judged comes from the PR head. Findings
         # land on lines that moved or on files the PR never touched. In auto
-        # mode nobody sees them before they post, so drop the PR instead.
+        # mode nobody sees them before they post, so drop the PR instead. A
+        # named config works in worktrees only, whatever the mode: the shared
+        # checkout belongs to the default config, which resets it.
         return None, {
             "pr_number": pr_number,
             "stage": "worktree",
             "error": (
                 "no worktree at the PR head, so the review would read "
-                f"{DEFAULT_BRANCH} instead; refusing in auto mode"
+                f"{DEFAULT_BRANCH} instead; refusing "
+                + (
+                    f"for instance '{os.environ['BOT_INSTANCE']}' (worktrees only)"
+                    if os.environ.get("BOT_INSTANCE")
+                    else "in auto mode"
+                )
             ),
         }
     else:

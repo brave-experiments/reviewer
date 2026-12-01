@@ -23,7 +23,7 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 _bot_dir = os.path.join(_script_dir, "..", "..", "..")
 sys.path.insert(0, os.path.join(_bot_dir, "scripts"))
 from lib.file_lock import locked_json_update
-from lib.load_config import load_config, require_config
+from lib.load_config import load_config, require_config, state_path
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 flags = [a for a in sys.argv[1:] if a.startswith("--")]
@@ -51,9 +51,7 @@ MAX_FILE_HASH_ENTRIES = 500
 # Absolute, not relative to the caller's cwd: the cache is one file per bot
 # directory, and two runs that disagreed about where it lives would each keep
 # half the entries.
-cache_path = os.path.normpath(
-    os.path.join(_bot_dir, ".ignore", "review-prs-cache.json")
-)
+cache_path = os.path.normpath(state_path("review-prs-cache.json", base_dir=_bot_dir))
 
 # Read, mutate and write under one lock. Review sessions overlap — the
 # review-request poll runs every five minutes and does not wait for the

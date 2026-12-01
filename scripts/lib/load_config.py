@@ -10,7 +10,62 @@ Usage:
 
 import json
 import os
+import re
 import sys
+
+# A deployment can run several configs from one checkout. The default one is
+# config.json with its state in .ignore/, exactly as before instances existed.
+# A named one is config.<name>.json with its state in .ignore/instances/<name>/,
+# selected by $BOT_INSTANCE. Mirrors lib/instances.sh -- keep the two in sync.
+INSTANCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+# Names that would collide with a file or a word that already means something.
+RESERVED_INSTANCES = ("default", "example", "test")
+
+
+def instance_error(name):
+    """Why `name` cannot name an instance, or None when it can."""
+    if not INSTANCE_NAME.match(name or ""):
+        return (
+            f"'{name}' is not a valid instance name: use lowercase letters, "
+            "digits, '-' and '_', starting with a letter or digit"
+        )
+    if name in RESERVED_INSTANCES:
+        return f"'{name}' is reserved and cannot name an instance"
+    return None
+
+
+def instance(env=None):
+    """The named instance in force, or '' for the default one."""
+    name = (env if env is not None else os.environ).get("BOT_INSTANCE", "")
+    if name and instance_error(name):
+        print(f"Error: BOT_INSTANCE: {instance_error(name)}", file=sys.stderr)
+        sys.exit(1)
+    return name
+
+
+def instance_config_path(name, base_dir=None):
+    """Path of an instance's config file ('' is the default config.json)."""
+    base = base_dir or bot_dir()
+    return os.path.join(base, f"config.{name}.json" if name else "config.json")
+
+
+def state_dir(base_dir=None, name=None):
+    """Where this instance keeps its cache, locks, attempt counts and images.
+
+    The default instance keeps them in .ignore/, where they always were. A named
+    one gets .ignore/instances/<name>/, so its review cache and `_last_run`, its
+    review and ping locks and its member list never touch another config's.
+    The git-repo lock is deliberately not here: checkouts are shared, so that
+    lock is too (see lib/repo_lock.py).
+    """
+    name = instance() if name is None else name
+    root = os.path.join(base_dir or bot_dir(), ".ignore")
+    return os.path.join(root, "instances", name) if name else root
+
+
+def state_path(*parts, base_dir=None):
+    """A path inside the instance's state directory."""
+    return os.path.join(state_dir(base_dir), *parts)
 
 
 def load_config(config_path=None):
@@ -18,8 +73,10 @@ def load_config(config_path=None):
 
     If config_path is None, honours $BOT_CONFIG_FILE -- load-config.sh exports
     it, so a script launched from a shell script reads the same file its
-    caller did -- and otherwise searches relative to the bot repo root
-    (derived from this file's location: lib/ -> scripts/ -> repo root).
+    caller did -- then $BOT_INSTANCE (config.<name>.json, which must exist: a
+    typo must not quietly run as another config), and otherwise searches
+    relative to the bot repo root (derived from this file's location:
+    lib/ -> scripts/ -> repo root).
     """
     if config_path and os.path.exists(config_path):
         with open(config_path) as f:
@@ -28,6 +85,19 @@ def load_config(config_path=None):
     from_env = os.environ.get("BOT_CONFIG_FILE")
     if from_env and os.path.exists(from_env):
         with open(from_env) as f:
+            return json.load(f)
+
+    named = instance()
+    if named:
+        path = instance_config_path(named)
+        if not os.path.exists(path):
+            print(
+                f"Error: BOT_INSTANCE={named} but {path} does not exist. "
+                "Run 'make setup' to add it.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        with open(path) as f:
             return json.load(f)
 
     bot_dir = os.path.dirname(

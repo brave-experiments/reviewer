@@ -35,10 +35,11 @@ from lib.load_config import (
     resolve_docs_dir,
     review_request_changes,
     review_verdict,
+    state_path,
 )
 from lib.pr_diff import fetch_pr_diff
 
-CACHE_PATH = os.path.join(BOT_DIR, ".ignore", "review-prs-cache.json")
+CACHE_PATH = state_path("review-prs-cache.json", base_dir=BOT_DIR)
 _config = load_config()
 require_config(_config, "bestPractices.docsDir")
 _BP_BASE = os.path.dirname(resolve_docs_dir(_config, BOT_DIR))

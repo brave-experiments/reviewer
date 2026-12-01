@@ -53,7 +53,7 @@ MAX_PRS="${REVIEW_REQUESTED_MAX_PRS:-5}"
 MAX_ATTEMPTS="${REVIEW_REQUESTED_MAX_ATTEMPTS:-5}"
 SETTLE_SECONDS="${REVIEW_REQUESTED_SETTLE_SECONDS:-10}"
 
-LOCK_DIR="$BOT_DIR/.ignore"
+LOCK_DIR="$BOT_STATE_DIR"
 mkdir -p "$LOCK_DIR"
 
 # Exit code the per-PR subshell uses for "someone else has this one". Distinct
@@ -179,7 +179,7 @@ for PR in $PRS; do
 done
 
 if [ -n "$GAVE_UP" ]; then
-  echo "Gave up after $MAX_ATTEMPTS sessions that left the review unsubmitted; skipped$GAVE_UP until a new push (or delete .ignore/.review-pr-<N>.attempts to retry)."
+  echo "Gave up after $MAX_ATTEMPTS sessions that left the review unsubmitted; skipped$GAVE_UP until a new push (or delete $BOT_STATE_DIR/.review-pr-<N>.attempts to retry)."
 fi
 
 if [ -n "$BUSY" ]; then
