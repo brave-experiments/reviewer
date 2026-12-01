@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
-from lib.load_config import bot_dir  # noqa: E402
+from lib.load_config import state_path  # noqa: E402
 
 
 class OrgGateError(RuntimeError):
@@ -35,9 +35,7 @@ class OrgGateError(RuntimeError):
 
 def members_path():
     # The override is for tests; nothing in the scheduled jobs sets it.
-    return os.environ.get("BOT_ORG_MEMBERS_FILE") or os.path.join(
-        bot_dir(), ".ignore", "org-members.txt"
-    )
+    return os.environ.get("BOT_ORG_MEMBERS_FILE") or state_path("org-members.txt")
 
 
 def load_members(path=None):

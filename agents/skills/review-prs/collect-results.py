@@ -30,6 +30,7 @@ from lib.load_config import (
     resolve_docs_dir,
     review_checks,
     review_propose_practices,
+    state_path,
 )
 from lib.reviewer_account import ensure_reviewer
 from lib.rule_index import heading_of, names_no_rule
@@ -419,7 +420,7 @@ def apply_labels(manifest, pr_repo, dry_run):
     labelled all the same, and one whose labels cannot be applied stays
     unrecorded and is planned again.
     """
-    cache_path = os.path.join(BOT_DIR, ".ignore", "review-prs-cache.json")
+    cache_path = state_path("review-prs-cache.json", base_dir=BOT_DIR)
     for pr in manifest.get("prs", []):
         pr_labels.label_pr(pr_repo, pr, cache_path, dry_run, log)
 

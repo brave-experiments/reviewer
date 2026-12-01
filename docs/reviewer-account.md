@@ -31,7 +31,7 @@ The login lives in its own gh config directory, `~/.config/gh-<reviewer>` by def
 
 ## `scripts/as-reviewer.sh`
 
-Every scheduled job's cron line goes through `scripts/as-reviewer.sh`, which reads `config.json` when the job fires. It sets `GH_TOKEN` to the reviewer's token as well as `GH_CONFIG_DIR`: a token in the environment outranks a config directory, so pinning the directory alone would not be enough.
+Every scheduled job's cron line goes through `scripts/as-reviewer.sh`, which reads `config.json` when the job fires. (A named instance's lines export `BOT_INSTANCE` first, so it reads that instance's `config.<name>.json` and acts as that config's account; see [instances](instances.md).) It sets `GH_TOKEN` to the reviewer's token as well as `GH_CONFIG_DIR`: a token in the environment outranks a config directory, so pinning the directory alone would not be enough.
 
 There is no fallback. If `reviewer.username` is unset, the directory has no login, or it is logged in as a different account, the wrapper stops with an error in the job's log. It never runs the command as whatever account the environment happens to hold.
 

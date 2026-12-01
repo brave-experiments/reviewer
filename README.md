@@ -43,8 +43,11 @@ Per-project rules (labels, UI paths, extra review guidance) live in `projects/<p
 
 ```sh
 make setup       # wizard: config.json, .envrc, org-members cache, .venv, agent links, reviewer gh login, cron jobs
+make init        # the same; with several configs it asks which to change, or to add one
 make link-agents # only the agent links: agents/ into .claude/, .agents/, .bravebot/, .cursor/, .codex/
 ```
+
+Two or more reviewer accounts (or projects) can share one checkout: `make setup INSTANCE=name` writes `config.<name>.json` with its own cache, locks and schedule, and `make schedules` installs a block for each. See [docs/instances.md](docs/instances.md).
 
 Prerequisites: `gh`, `jq`, `python3`, `git`, and either `claude` or `bravebot`. You also need a local clone of the repository whose PRs are reviewed (`project.targetRepoPath`); its `docs/best-practices/` are the rules PRs are checked against.
 

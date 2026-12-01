@@ -9,9 +9,24 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/lib/instances.sh"
+
+# `--instance NAME` (or BOT_INSTANCE) shows one config; with several and neither,
+# each is shown in turn.
+if [ "${1:-}" = "--instance" ] && [ -n "${2:-}" ]; then
+  [ "$2" = default ] && BOT_INSTANCE="" || BOT_INSTANCE="$2"
+  export BOT_INSTANCE
+elif [ -z "${BOT_INSTANCE:-}" ] && [ "$(bot_instances | wc -l)" -gt 1 ]; then
+  while IFS= read -r NAME; do
+    "${BASH_SOURCE[0]}" --instance "$NAME" || true
+  done < <(bot_instances)
+  exit 0
+fi
+
 source "$SCRIPT_DIR/lib/load-config.sh"
 
-BLOCK=$("$SCRIPT_DIR/sync-schedules.sh" --print)
+BLOCK=$("$SCRIPT_DIR/sync-schedules.sh" --instance "${BOT_INSTANCE:-default}" --print)
 SCHEDULE_FILE=$(sed -n 's/^# Jobs: //p' <<< "$BLOCK" | head -1)
 
 # Colors (disable if not a terminal)
@@ -66,7 +81,7 @@ cron_to_human() {
   echo "${freq_part}${time_part:+ $time_part}"
 }
 
-echo -e "${BOLD}Scheduled Tasks — $BOT_PROJECT_NAME${RESET}"
+echo -e "${BOLD}Scheduled Tasks — $(bot_instance_label "$BOT_PROJECT_NAME" "$BOT_INSTANCE")${RESET}"
 echo -e "${DIM}Source: ${SCHEDULE_FILE:-projects/default/schedules.sh}${RESET}"
 echo ""
 
@@ -148,7 +163,7 @@ done <<< "$BLOCK"
 # Show currently running jobs
 # Lock files (with-lock.sh jobs) — try flock; if we can't acquire, it's held
 BOT_DIR_ABS="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOCK_DIR="$BOT_DIR_ABS/.ignore"
+LOCK_DIR="$BOT_STATE_DIR"
 # The locks this project's jobs actually take, read off the block itself — a
 # project that does not run a job has no lock for it to report on.
 mapfile -t LOCK_NAMES < <(grep -o 'with-lock\.sh [a-z-]*' <<< "$BLOCK" | awk '{print $2}' | sort -u)

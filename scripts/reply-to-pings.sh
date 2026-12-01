@@ -41,7 +41,7 @@ MAX_THREADS="${REPLY_TO_PINGS_MAX:-3}"
 MAX_ATTEMPTS="${REPLY_TO_PINGS_MAX_ATTEMPTS:-2}"
 SESSION_SECONDS="${REPLY_TO_PINGS_SESSION_SECONDS:-1800}"
 
-LOCK_DIR="$BOT_DIR/.ignore"
+LOCK_DIR="$BOT_STATE_DIR"
 mkdir -p "$LOCK_DIR"
 
 bot_link_agents
@@ -168,7 +168,7 @@ while IFS=$'\t' read -r REPO NUMBER KIND COMMENT WHO; do
   esac
 done <<< "$PINGS"
 
-[ -z "$GAVE_UP" ] || echo "Gave up on$GAVE_UP after $MAX_ATTEMPTS sessions without a postable reply (delete .ignore/.ping-<repo>-<n>-<comment>.attempts to retry)."
+[ -z "$GAVE_UP" ] || echo "Gave up on$GAVE_UP after $MAX_ATTEMPTS sessions without a postable reply (delete $BOT_STATE_DIR/.ping-<repo>-<n>-<comment>.attempts to retry)."
 [ -z "$BUSY" ] || echo "Already being answered by another run; skipped$BUSY"
 [ -z "$DEFERRED" ] || echo "Capped at $MAX_THREADS per run; leaving$DEFERRED for the next poll."
 

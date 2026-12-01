@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lib.load_config import load_config, require_config
+from lib.load_config import load_config, require_config, state_dir
 
 # Allowed image hosts (GitHub-hosted content only, for security)
 ALLOWED_HOSTS = [
@@ -63,7 +63,7 @@ def get_bot_dir():
 
 def get_org_members():
     """Load org members from cache file."""
-    cache_file = get_bot_dir() / ".ignore" / "org-members.txt"
+    cache_file = Path(state_dir(str(get_bot_dir()))) / "org-members.txt"
     if not cache_file.exists():
         print(f"Error: Org members file not found at {cache_file}", file=sys.stderr)
         sys.exit(1)
@@ -214,7 +214,7 @@ def main():
     trusted_reviewers = get_trusted_reviewers()
 
     # Output directory
-    img_dir = get_bot_dir() / ".ignore" / "pr-images" / str(args.pr_number)
+    img_dir = Path(state_dir(str(get_bot_dir()))) / "pr-images" / str(args.pr_number)
     # Clean previous images for this PR
     if img_dir.exists():
         for f in img_dir.iterdir():

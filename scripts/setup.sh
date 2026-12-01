@@ -9,32 +9,127 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-CONFIG_FILE="$PROJECT_ROOT/config.json"
+BOT_DIR="$PROJECT_ROOT"
+source "$SCRIPT_DIR/lib/instances.sh"
+
+# Which config this run sets up. config.json is the default; config.<name>.json is
+# a named one, with its own reviewer account and its own state (see
+# lib/instances.sh). `--instance NAME` (or `--instance default`) names it up
+# front; otherwise a terminal run gets a menu below.
+SETUP_INSTANCE="${BOT_INSTANCE:-}"
+INSTANCE_GIVEN=false
+[ -n "$SETUP_INSTANCE" ] && INSTANCE_GIVEN=true
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --instance)
+      [ $# -ge 2 ] || { echo "Error: --instance needs a name (or 'default')." >&2; exit 1; }
+      SETUP_INSTANCE="$2"
+      [ "$SETUP_INSTANCE" = default ] && SETUP_INSTANCE=""
+      INSTANCE_GIVEN=true
+      shift
+      ;;
+    *) echo "Usage: setup.sh [--instance NAME|default]" >&2; exit 1 ;;
+  esac
+  shift
+done
+if [ -n "$SETUP_INSTANCE" ] && ! WHY=$(bot_instance_error "$SETUP_INSTANCE"); then
+  echo "Error: $WHY" >&2
+  exit 1
+fi
 
 echo "==================================="
 echo "  Reviewer Setup"
 echo "==================================="
 echo ""
 
+# A new config starts from the answers of an existing one (the same repo,
+# usually), except the reviewer account, which is the point of having a second.
+SEED_FILE=""
+
+# Several configs can live in one checkout. Pick the one to change, or add one.
+# Enter takes the first, which is what a lone config.json always got.
+choose_config() {
+  local names=() n f i=1 count choice new_name
+  while IFS= read -r n; do names+=("$n"); done < <(bot_instances)
+  count=${#names[@]}
+  [ "$count" -gt 0 ] || return 0
+
+  echo "Configs in this checkout:"
+  for n in "${names[@]}"; do
+    f=$(bot_instance_config "$([ "$n" = default ] && echo "" || echo "$n")")
+    echo "  $i) $n — $(jq -r '"\(.project.prRepository // "?") as \(.reviewer.username // "?")"' "$f" 2>/dev/null || echo '?')"
+    i=$((i + 1))
+  done
+  echo "  $i) Add a new config"
+  echo ""
+  while true; do
+    read -p "Which one? [1]: " choice
+    choice="${choice:-1}"
+    if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "$i" ]; then
+      break
+    fi
+    echo "  ⚠️  Enter a number from 1 to $i."
+  done
+
+  if [ "$choice" -lt "$i" ]; then
+    SETUP_INSTANCE="${names[$((choice - 1))]}"
+    [ "$SETUP_INSTANCE" = default ] && SETUP_INSTANCE=""
+    echo ""
+    return 0
+  fi
+
+  while true; do
+    read -p "Name for the new config (e.g. a team or the account): " new_name
+    if ! WHY=$(bot_instance_error "$new_name"); then
+      echo "  ⚠️  $WHY"
+    elif [ -f "$(bot_instance_config "$new_name")" ]; then
+      echo "  ⚠️  config.$new_name.json already exists; pick it from the list instead."
+    else
+      break
+    fi
+  done
+  SETUP_INSTANCE="$new_name"
+  # Defaults for the new one come from the first config that exists.
+  SEED_FILE=$(bot_instance_config "$([ "${names[0]}" = default ] && echo "" || echo "${names[0]}")")
+  echo ""
+  echo "  Answers default to ${SEED_FILE##*/}'s. A named config only works in git worktrees:"
+  echo "  it never syncs or resets the shared checkout (the default config does)."
+  echo ""
+}
+
+if ! $INSTANCE_GIVEN && [ -t 0 ]; then
+  choose_config
+fi
+
+export BOT_INSTANCE="$SETUP_INSTANCE"
+CONFIG_FILE="$(bot_instance_config "$SETUP_INSTANCE")"
+CONFIG_NAME="${CONFIG_FILE##*/}"
+
+# A named config asks for a minute offset too, so its schedules do not fire on
+# the minutes the default config's do. Seeded below from an existing value.
+
 # ─── Step 1: config.json ─────────────────────────────────────────────────────
 
 if [ -f "$CONFIG_FILE" ]; then
-  echo "✓ config.json found — reconfiguring with current values as defaults"
+  echo "✓ $CONFIG_NAME found — reconfiguring with current values as defaults"
   echo ""
 else
   if [ ! -t 0 ]; then
-    echo "Error: No config.json found and no interactive terminal available."
-    echo "  Either run setup.sh directly from a terminal, or create config.json first:"
-    echo "    cp config.example.json config.json        # then edit with your values"
+    echo "Error: No $CONFIG_NAME found and no interactive terminal available."
+    echo "  Either run setup.sh directly from a terminal, or create $CONFIG_NAME first:"
+    echo "    cp config.example.json $CONFIG_NAME        # then edit with your values"
     exit 1
   fi
-  echo "No config.json found — starting setup wizard."
+  echo "No $CONFIG_NAME found — starting setup wizard."
   echo ""
 fi
 
-# Load previous values if config exists (for use as defaults)
-if [ -f "$CONFIG_FILE" ]; then
-  _prev() { jq -r "$1 // empty" "$CONFIG_FILE" 2>/dev/null; }
+# Load previous values if config exists (for use as defaults). A new config reads
+# the seed's instead, minus the reviewer account.
+PREV_SOURCE="$CONFIG_FILE"
+[ -f "$PREV_SOURCE" ] || PREV_SOURCE="$SEED_FILE"
+if [ -n "$PREV_SOURCE" ] && [ -f "$PREV_SOURCE" ]; then
+  _prev() { jq -r "$1 // empty" "$PREV_SOURCE" 2>/dev/null; }
   PREV_PR_REPO=$(_prev '.project.prRepository')
   PREV_DEFAULT_BRANCH=$(_prev '.project.defaultBranch')
   PREV_ISSUE_REPO=$(_prev '.project.issueRepository')
@@ -44,6 +139,14 @@ if [ -f "$CONFIG_FILE" ]; then
   PREV_REVIEWER_DIR=$(_prev '.reviewer.ghConfigDir')
   PREV_REVIEW_AGENT=$(_prev '.reviewer.agent')
   PREV_BRAVEBOT_BIN=$(_prev '.reviewer.bravebotBin')
+  PREV_MINUTE_OFFSET=$(_prev '.schedules.minuteOffset')
+  # Seeded from another config: keep the repo answers, but never default to its
+  # reviewer account (or its login directory); the second bot is a different one.
+  if [ ! -f "$CONFIG_FILE" ]; then
+    PREV_REVIEWER_USER=""
+    PREV_REVIEWER_DIR=""
+    PREV_MINUTE_OFFSET=""
+  fi
 fi
 
 prompt_required() {
@@ -162,6 +265,23 @@ if [ -t 0 ]; then
 
   # Values go through the environment, not argv or string interpolation, so no
   # user input can be read as JSON or as shell.
+  CFG_MINUTE_OFFSET="${PREV_MINUTE_OFFSET:-0}"
+  if [ -n "$SETUP_INSTANCE" ]; then
+    echo ""
+    echo "─── Schedule Offset ───"
+    echo "Minutes added to every job's minute so this config's polls do not land on the"
+    echo "same minutes as another config's (0–59; 0 leaves the profile's times as they are)."
+    while true; do
+      read -p "Minute offset [${PREV_MINUTE_OFFSET:-7}]: " CFG_MINUTE_OFFSET
+      CFG_MINUTE_OFFSET="${CFG_MINUTE_OFFSET:-${PREV_MINUTE_OFFSET:-7}}"
+      if [[ "$CFG_MINUTE_OFFSET" =~ ^[0-9]+$ ]] && [ "$CFG_MINUTE_OFFSET" -le 59 ]; then
+        break
+      fi
+      echo "  ⚠️  Enter a whole number from 0 to 59."
+    done
+  fi
+
+  CFG_MINUTE_OFFSET="$CFG_MINUTE_OFFSET" \
   CFG_PROJECT_NAME="$CFG_PROJECT_NAME" \
   CFG_ORG="$CFG_ORG" \
   CFG_PR_REPO="$CFG_PR_REPO" \
@@ -194,9 +314,14 @@ existing_reviewer = existing.get('reviewer') or {}
 existing_labels = existing.get('labels') or {
     'prLabels': [], 'issueLabels': [], 'disabledTestLabel': ''
 }
-existing_schedules = existing.get('schedules') or {
+existing_schedules = dict(existing.get('schedules') or {
     'syncRepo': False, 'syncRepoPath': None
-}
+})
+if not existing_schedules.get('syncRepo') and 'syncRepo' not in existing_schedules:
+    existing_schedules['syncRepo'] = False
+# Only a named config carries an offset; the default's file stays as it was.
+if os.environ.get('BOT_INSTANCE'):
+    existing_schedules['minuteOffset'] = int(os.environ['CFG_MINUTE_OFFSET'])
 
 # docsDir is stored relative to this directory, derived from the *resolved*
 # checkout so it does not depend on which base the path was typed against.
@@ -280,8 +405,8 @@ echo ""
 
 # ─── Step 3: Org members cache ───────────────────────────────────────────────
 
-ORG_MEMBERS_FILE="$PROJECT_ROOT/.ignore/org-members.txt"
-mkdir -p "$PROJECT_ROOT/.ignore"
+ORG_MEMBERS_FILE="$BOT_STATE_DIR/org-members.txt"
+mkdir -p "$BOT_STATE_DIR"
 
 if [ -f "$ORG_MEMBERS_FILE" ]; then
   echo "✓ Org members file found: $(wc -l < "$ORG_MEMBERS_FILE") members"
@@ -421,10 +546,11 @@ echo ""
 
 SCHEDULES_INSTALLED=false
 source "$SCRIPT_DIR/lib/cron-blocks.sh"
+SCHEDULE_LABEL=$(bot_instance_label "$BOT_PROJECT_NAME" "$BOT_INSTANCE")
 CRON_NOW=$(crontab -l 2>/dev/null || true)
 DEFAULT_SCHEDULES=n
 for name in "${BOT_CRON_MARKER_NAMES[@]}"; do
-  if grep -qxF "# === $name ($BOT_PROJECT_NAME:review) scheduled jobs ===" <<< "$CRON_NOW"; then
+  if grep -qxF "# === $name ($SCHEDULE_LABEL:review) scheduled jobs ===" <<< "$CRON_NOW"; then
     DEFAULT_SCHEDULES=y
   fi
 done
@@ -436,12 +562,12 @@ elif [ ! -t 0 ]; then
   echo "ℹ️  No terminal — skipping. Run 'make schedules' to install them."
 else
   echo "Review cron jobs for profile '$BOT_PROFILE', built from the agent chosen above."
-  [ "$DEFAULT_SCHEDULES" = n ] || echo "Currently installed for $BOT_PROJECT_NAME — reinstalling picks up a changed agent."
+  [ "$DEFAULT_SCHEDULES" = n ] || echo "Currently installed for $SCHEDULE_LABEL — reinstalling picks up a changed agent."
   read -p "Install the review schedules? (y/n) [$DEFAULT_SCHEDULES]: " SCHEDULE_CHOICE
   SCHEDULE_CHOICE="$(tr '[:upper:]' '[:lower:]' <<< "${SCHEDULE_CHOICE:-$DEFAULT_SCHEDULES}")"
   case "$SCHEDULE_CHOICE" in
     y|yes)
-      if "$SCRIPT_DIR/sync-schedules.sh"; then
+      if "$SCRIPT_DIR/sync-schedules.sh" --instance "${BOT_INSTANCE:-default}"; then
         SCHEDULES_INSTALLED=true
       else
         echo "⚠️  Installing the schedules failed (see above). Fix it, then run 'make schedules'."
@@ -457,6 +583,7 @@ echo "==================================="
 echo "  Setup Complete!"
 echo "==================================="
 echo ""
+echo "  Config:    $CONFIG_NAME${BOT_INSTANCE:+ (instance $BOT_INSTANCE, worktrees only)}"
 echo "  Project:   $BOT_PROJECT_NAME"
 echo "  PR repo:   $BOT_PR_REPO"
 echo "  Checkout:  $BOT_TARGET_REPO_DIR"
@@ -470,7 +597,7 @@ if [ "$REVIEWER_LOGGED_IN" != true ]; then
   NEXT+=("Log in the reviewer: GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key")
 fi
 if [ "$SCHEDULES_INSTALLED" != true ]; then
-  NEXT+=("Run 'make schedules' to install the cron jobs (or re-run 'make setup'); a changed agent needs it again")
+  NEXT+=("Run 'make schedules INSTANCE=${BOT_INSTANCE:-default}' to install the cron jobs (or re-run 'make setup'); a changed agent needs it again")
 fi
 
 if [ ${#NEXT[@]} -gt 0 ]; then

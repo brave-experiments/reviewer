@@ -1,4 +1,4 @@
-.PHONY: test lint format check check-reviewdog check-reviewdog-full setup link-agents schedules schedules-review remove-schedules remove-schedules-review view-schedules clean
+.PHONY: test lint format check check-reviewdog check-reviewdog-full setup init link-agents schedules schedules-review remove-schedules remove-schedules-review view-schedules clean
 
 # Prefer .venv when it exists so no target needs an activated shell. PEP 668
 # interpreters (Homebrew, recent Debian) refuse a system-wide pytest install, so
@@ -39,11 +39,14 @@ check-reviewdog:
 check-reviewdog-full:
 	@./scripts/check-reviewdog.sh --full
 
-# Install dev dependencies and run project setup
-setup:
+# Install dev dependencies and run project setup. It asks which config to set up
+# (or add) when several exist; `make setup INSTANCE=name` goes straight to one,
+# and `make init` is the same thing under the name people look for.
+INSTANCE ?=
+setup init:
 	@./scripts/install-dev-deps.sh
 	@rm -rf *.egg-info
-	./scripts/setup.sh
+	./scripts/setup.sh $(if $(INSTANCE),--instance $(INSTANCE))
 
 # Link agents/ (the checked-in skills and subagents) into each agent tool's
 # discovery directory: .claude/, .agents/, .bravebot/, .cursor/ and .codex/.
@@ -53,24 +56,26 @@ link-agents:
 
 # Install/update the cron schedules for this project: the review sweeps and the
 # poll for requested reviews. Also removes the review block brave-dev-loop used
-# to install for the same project, so nothing runs twice.
+# to install for the same project, so nothing runs twice. With several configs
+# (config.json plus config.<name>.json) each gets its own block; INSTANCE=name
+# does one (INSTANCE=default is config.json).
 schedules:
-	./scripts/sync-schedules.sh
+	./scripts/sync-schedules.sh $(if $(INSTANCE),--instance $(INSTANCE))
 
 # The same, named for the group (this repo has only the one)
 schedules-review:
-	./scripts/sync-schedules.sh --group review
+	./scripts/sync-schedules.sh --group review $(if $(INSTANCE),--instance $(INSTANCE))
 
 # Remove this project's cron schedules, leaving every other crontab line alone
 remove-schedules:
-	./scripts/remove-schedules.sh
+	./scripts/remove-schedules.sh $(if $(INSTANCE),--instance $(INSTANCE))
 
 remove-schedules-review:
-	./scripts/remove-schedules.sh --group review
+	./scripts/remove-schedules.sh --group review $(if $(INSTANCE),--instance $(INSTANCE))
 
 # Show schedule summary
 view-schedules:
-	./scripts/view-schedules.sh
+	./scripts/view-schedules.sh $(if $(INSTANCE),--instance $(INSTANCE))
 
 # Clean up generated/temporary files
 clean:

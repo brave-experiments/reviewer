@@ -8,6 +8,12 @@
 #
 #   ./scripts/sync-schedules.sh                    install/update the review block
 #   ./scripts/sync-schedules.sh --print            print the block, touch no crontab
+#   ./scripts/sync-schedules.sh --instance NAME    only that config (`default` is config.json)
+#
+# With several configs (config.json plus config.<name>.json) and no --instance,
+# every one gets its own block, the way a single config always has. A named
+# instance's block carries `project@name` in its marker and exports
+# BOT_INSTANCE=name in each job, so installing one never touches another's.
 #
 # The inverse is remove-schedules.sh.
 #
@@ -18,6 +24,7 @@ set -e
 
 PRINT_ONLY=false
 GROUP=review
+INSTANCE_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --print) PRINT_ONLY=true ;;
@@ -26,13 +33,36 @@ while [ $# -gt 0 ]; do
       GROUP="$2"
       shift
       ;;
-    *) echo "Usage: sync-schedules.sh [--print] [--group review|all]" >&2; exit 1 ;;
+    --instance)
+      [ $# -ge 2 ] || { echo "Error: --instance needs a name (or 'default')." >&2; exit 1; }
+      INSTANCE_ARG="$2"
+      shift
+      ;;
+    *) echo "Usage: sync-schedules.sh [--print] [--group review|all] [--instance NAME]" >&2; exit 1 ;;
   esac
   shift
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BOT_DIR="$PROJECT_ROOT"
+source "$SCRIPT_DIR/lib/instances.sh"
+
+# One config: exactly the old behaviour. Several, and none asked for: run once
+# for each, so `make schedules` sets up every bot the way it set up the one.
+if [ -n "$INSTANCE_ARG" ]; then
+  [ "$INSTANCE_ARG" = default ] && INSTANCE_ARG=""
+  export BOT_INSTANCE="$INSTANCE_ARG"
+elif [ -z "${BOT_INSTANCE:-}" ] && [ "$(bot_instances | wc -l)" -gt 1 ]; then
+  PASS=(--group "$GROUP")
+  $PRINT_ONLY && PASS+=(--print)
+  FAN_RC=0
+  while IFS= read -r NAME; do
+    "${BASH_SOURCE[0]}" --instance "$NAME" "${PASS[@]}" || FAN_RC=$?
+  done < <(bot_instances)
+  exit "$FAN_RC"
+fi
+
 source "$SCRIPT_DIR/lib/load-config.sh"
 source "$SCRIPT_DIR/lib/cron-blocks.sh"
 source "$SCRIPT_DIR/lib/cron-jobs.sh"
@@ -108,10 +138,17 @@ if ! declare -F schedule_review >/dev/null; then
   exit 1
 fi
 
-# The marker carries the project name and the group, so several deployments can
-# share one crontab: installing one block leaves every other block alone.
-# cron-blocks.sh owns the spelling.
-MARKER=$(bot_cron_marker "$BOT_PROJECT_NAME" review)
+# The minutes of a named instance can be moved off the default's, so two bots on
+# one machine do not poll GitHub on the same minute. Read from this config; 0
+# (the default) leaves every schedule exactly as the profile wrote it.
+BOT_MINUTE_OFFSET=$(bot_config '.schedules.minuteOffset')
+export BOT_MINUTE_OFFSET="${BOT_MINUTE_OFFSET:-0}"
+
+# The marker carries the project name, the instance when there is one, and the
+# group, so several deployments can share one crontab: installing one block
+# leaves every other block alone. cron-blocks.sh owns the spelling.
+LABEL=$(bot_instance_label "$BOT_PROJECT_NAME" "$BOT_INSTANCE")
+MARKER=$(bot_cron_marker "$LABEL" review)
 JOBS=$(schedule_review)
 BLOCK=$(cat <<BLOCK
 # === $MARKER scheduled jobs ===
@@ -136,14 +173,14 @@ EXISTING=$(crontab -l 2>/dev/null || true)
 # wrote for the same jobs, which would otherwise stay installed and run a
 # second copy of every sweep and poll. Another project's block is not this
 # project's to touch, and is left where it is.
-CLEANED=$(bot_strip_cron_blocks "$BOT_PROJECT_NAME" review <<< "$EXISTING")
+CLEANED=$(bot_strip_cron_blocks "$LABEL" review <<< "$EXISTING")
 
 # Combine preserved entries with the new block
 NEW_CRONTAB=$(printf '%s\n%s\n' "$CLEANED" "$BLOCK" | sed '/^$/N;/^\n$/d')
 
 echo "$NEW_CRONTAB" | crontab -
 
-echo "Cron jobs installed for $BOT_PROJECT_NAME (review; ${SCHEDULE_FILE#$PROJECT_ROOT/})."
+echo "Cron jobs installed for $LABEL (review; ${SCHEDULE_FILE#$PROJECT_ROOT/})."
 echo ""
 echo "$BLOCK"
 echo ""

@@ -16,6 +16,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/load-config.sh"
 
+# A named config only reads the shared checkout through per-PR worktrees. Syncing
+# resets that checkout's working tree and branch, under any other config using it,
+# so only the default config does it. Exit 0: this sits in an && chain in cron.
+if [ -n "${BOT_INSTANCE:-}" ]; then
+  echo "Instance '$BOT_INSTANCE' works in worktrees only — leaving the shared checkout to the default config."
+  exit 0
+fi
+
 TARGET_DIR="$BOT_TARGET_REPO_DIR"
 BRANCH="${BOT_DEFAULT_BRANCH:-master}"
 

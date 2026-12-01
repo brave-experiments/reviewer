@@ -17,7 +17,15 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOCK_DIR="$SCRIPT_DIR/../.ignore"
+# A named instance (BOT_INSTANCE) holds its job locks in its own state directory,
+# so one config's `review-prs` slots never count against another's.
+BOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/lib/instances.sh"
+if [ -n "${BOT_INSTANCE:-}" ] && ! _why=$(bot_instance_error "$BOT_INSTANCE"); then
+  echo "Error: BOT_INSTANCE: $_why" >&2
+  exit 1
+fi
+LOCK_DIR="$(bot_instance_state_dir "${BOT_INSTANCE:-}")"
 mkdir -p "$LOCK_DIR"
 
 LOCK_NAME="$1"

@@ -13,16 +13,38 @@
 #   REVIEWER_CLAUDE_BIN, REVIEWER_BRAVEBOT_BIN, REVIEWER_BRAVEBOT_MODEL,
 #   BOT_REVIEW_MODEL, BOT_AGENT_TOOLS, BOT_BP_DOCS_DIR,
 #   BOT_TARGET_REPO_DIR (absolute; prefer over the raw BOT_TARGET_REPO_PATH)
+#   BOT_INSTANCE (named config in force, empty for config.json) and BOT_STATE_DIR
+#   (where that config keeps its cache, locks and attempt counts)
 #
 # Also provides:
 #   bot_config '.some.jq.path'  — raw jq query against the config file
 
 BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$BOT_DIR/scripts/lib/instances.sh"
 
-BOT_CONFIG_FILE="$BOT_DIR/config.json"
-if [ ! -f "$BOT_CONFIG_FILE" ]; then
-  BOT_CONFIG_FILE="$BOT_DIR/config.example.json"
+# BOT_INSTANCE picks a named config (config.<name>.json) and its own state
+# directory; unset is the default config.json and .ignore/, as it always was.
+# A named instance never falls back to another config: a typo would otherwise
+# run the job as a different account.
+BOT_INSTANCE="${BOT_INSTANCE:-}"
+if [ -n "$BOT_INSTANCE" ]; then
+  if _why=$(bot_instance_error "$BOT_INSTANCE"); then
+    BOT_CONFIG_FILE="$(bot_instance_config "$BOT_INSTANCE")"
+    if [ ! -f "$BOT_CONFIG_FILE" ]; then
+      echo "Error: BOT_INSTANCE=$BOT_INSTANCE but $BOT_CONFIG_FILE does not exist. Run 'make setup' to add it." >&2
+      return 1 2>/dev/null || exit 1
+    fi
+  else
+    echo "Error: BOT_INSTANCE: $_why" >&2
+    return 1 2>/dev/null || exit 1
+  fi
+else
+  BOT_CONFIG_FILE="$BOT_DIR/config.json"
+  if [ ! -f "$BOT_CONFIG_FILE" ]; then
+    BOT_CONFIG_FILE="$BOT_DIR/config.example.json"
+  fi
 fi
+BOT_STATE_DIR="$(bot_instance_state_dir "$BOT_INSTANCE")"
 
 if [ ! -f "$BOT_CONFIG_FILE" ]; then
   echo "Error: No config.json or config.example.json found in $BOT_DIR" >&2
@@ -175,7 +197,7 @@ if [ -z "${REVIEWER_BRAVEBOT_MODEL:-}" ]; then
 fi
 REVIEWER_BRAVEBOT_MODEL="${REVIEWER_BRAVEBOT_MODEL:-}"
 
-export BOT_DIR BOT_CONFIG_FILE
+export BOT_DIR BOT_CONFIG_FILE BOT_INSTANCE BOT_STATE_DIR
 export BOT_PROJECT_NAME BOT_ORG BOT_PR_REPO BOT_ISSUE_REPO BOT_DEFAULT_BRANCH BOT_TARGET_REPO_PATH BOT_TARGET_REPO_DIR
 export BOT_PROFILE BOT_PROFILE_DIR
 export REVIEWER_USERNAME REVIEWER_GH_CONFIG_DIR

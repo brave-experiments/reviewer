@@ -32,18 +32,22 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 _bot_dir = os.path.join(_script_dir, "..", "..", "..")
 sys.path.insert(0, os.path.join(_bot_dir, "scripts"))
 from lib.file_lock import locked_json_update
-from lib.load_config import load_config, require_config
+from lib.load_config import load_config, require_config, state_path
 
 _config = load_config()
 PR_REPO = require_config(_config, "project.prRepository")
 
-# Absolute, not relative to the caller's cwd: one cache per bot directory, and
-# it is shared with post-review.py and update-cache.py, which have always
-# addressed it this way.
-CACHE_PATH = os.path.normpath(
-    os.path.join(_bot_dir, ".ignore", "review-prs-cache.json")
+# Absolute, not relative to the caller's cwd: one cache per bot directory and
+# instance, and it is shared with post-review.py and update-cache.py, which
+# have always addressed it this way.
+CACHE_PATH = os.path.normpath(state_path("review-prs-cache.json", base_dir=_bot_dir))
+# Relative to the cwd for the default instance, as it always was; an instance's
+# list is absolute. Only a named instance's differs, so the default is untouched.
+ORG_MEMBERS_PATH = (
+    os.path.normpath(state_path("org-members.txt", base_dir=_bot_dir))
+    if os.environ.get("BOT_INSTANCE")
+    else ".ignore/org-members.txt"
 )
-ORG_MEMBERS_PATH = ".ignore/org-members.txt"
 SKIP_PREFIXES = ["CI run for", "Backport", "Update l10n"]
 SKIP_CONTAINS = ["uplift to", "Just to test CI"]
 # Pattern for version branches like "1.90.x"

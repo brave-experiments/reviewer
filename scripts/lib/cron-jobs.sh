@@ -13,6 +13,28 @@
 #   BOT_REPO_BRANCH   branch the jobs check out and reset to
 #   LOG_DIR           where job output is appended
 
+# Shift the minute field of a schedule by BOT_MINUTE_OFFSET (0 when unset), so
+# two instances installed on one machine do not fire on the same minutes. Only
+# the minutes move, modulo 60; the hours stay, which is fine for an offset that
+# only needs to tell two instances apart. The other four fields pass through.
+bot_cron_offset_minutes() {
+  local schedule="$1" offset="${BOT_MINUTE_OFFSET:-0}"
+  local minutes rest m out=""
+  # No offset, or one that is not a number: the schedule is written as given.
+  if [[ ! "$offset" =~ ^[0-9]+$ ]] || [ "$offset" -eq 0 ]; then
+    printf '%s\n' "$schedule"
+    return
+  fi
+  minutes="${schedule%% *}"
+  rest="${schedule#* }"
+  for m in ${minutes//,/ }; do
+    # `*`, `*/5` and ranges are left alone: only plain minutes can be shifted.
+    [[ "$m" =~ ^[0-9]+$ ]] && m=$(( (m + offset) % 60 ))
+    out="${out:+$out,}$m"
+  done
+  printf '%s %s\n' "$out" "$rest"
+}
+
 # One crontab line.
 #
 #   bot_cron_job "<schedule>" "<gate>" "<command>" "<log file name>"
@@ -32,7 +54,12 @@
 # the void and the operator sees a job that simply stopped running.
 bot_cron_job() {
   local schedule="$1" gate="$2" command="$3" log="$4"
-  local line="$schedule cd $PROJECT_ROOT && source .envrc"
+  local line="$(bot_cron_offset_minutes "$schedule") cd $PROJECT_ROOT"
+  # A named instance is exported before .envrc is sourced, so the config and
+  # state it loads (and everything the job starts) are that instance's. The
+  # default instance writes the line it always did.
+  [ -n "${BOT_INSTANCE:-}" ] && line="$line && export BOT_INSTANCE=$BOT_INSTANCE"
+  line="$line && source .envrc"
   [ -n "$gate" ] && line="$line && $gate 2>> $LOG_DIR/$log"
   line="$line && { git fetch origin && git checkout $BOT_REPO_BRANCH && git reset --hard origin/$BOT_REPO_BRANCH"
   printf '%s && %s ; } >> %s/%s 2>&1\n' "$line" "$command" "$LOG_DIR" "$log"

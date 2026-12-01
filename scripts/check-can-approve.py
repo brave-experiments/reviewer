@@ -24,12 +24,12 @@ import sys
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _SCRIPT_DIR)
-from lib.load_config import load_config, require_config
+from lib.load_config import load_config, require_config, state_path
 
 # Absolute, not relative to the caller's cwd: the same file the review-prs
 # skill writes, wherever this is run from.
 REVIEW_CACHE_PATH = os.path.normpath(
-    os.path.join(_SCRIPT_DIR, "..", ".ignore", "review-prs-cache.json")
+    state_path("review-prs-cache.json", base_dir=os.path.join(_SCRIPT_DIR, ".."))
 )
 
 
