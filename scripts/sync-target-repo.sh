@@ -74,6 +74,20 @@ if [ -n "$empty_objs" ]; then
   find "$OBJECTS_DIR" -type f -size 0 -delete 2>/dev/null || true
 fi
 
+# Delete zero-byte loose ref files. A hard reset or power loss right after a
+# fetch wrote a ref leaves it empty (git does not fsync refs by default), and
+# one empty ref fails every later `git fetch` with "bad object refs/remotes/..."
+# -- this is how reviews stopped running for five hours. `git for-each-ref`
+# skips such a ref rather than reporting it, so the pruning loop below cannot
+# see it. Removing the file lets the fetch recreate it.
+REFS_DIR="$GIT_DIR_ABS/refs"
+empty_refs="$(find "$REFS_DIR" -type f -size 0 2>/dev/null || true)"
+if [ -n "$empty_refs" ]; then
+  echo "Removing truncated git refs:"
+  echo "$empty_refs"
+  find "$REFS_DIR" -type f -size 0 -delete 2>/dev/null || true
+fi
+
 # Prune local branch refs pointing at a missing or corrupt commit. These are
 # throwaway story branches; one bad ref fails `git fetch` outright ("bad object
 # refs/heads/...") and must not block the sync of the default branch.
