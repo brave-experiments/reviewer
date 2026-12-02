@@ -70,8 +70,23 @@ bot_review_agent_cmd() {
       # applies the operator's own allow rules, so writes to the bot directory and to
       # every directory that is only there to be read are denied as well: a deny rule
       # wins over any allow rule.
-      printf '%s\n' "$settings" | jq --arg bot "$BOT_DIR" --args '
+      printf '%s\n' "$settings" | jq --arg bot "$BOT_DIR" --arg work "$work_dir" --args '
         .permissions.deny += ([$bot] + $ARGS.positional | map("Edit(//" + (. | ltrimstr("/")) + "/**)"))
+        | if $work == "" then . else
+            .permissions.allow += (
+              (["log", "show", "diff", "diff-tree", "status", "blame", "ls-files", "ls-tree",
+                "rev-parse", "rev-list", "merge-base"]
+               | map("Bash(git -C " + $work + "/pr_*/source " + . + " *)"))
+              + (["cargo build", "cargo check", "cargo test", "cargo clippy", "cargo fmt", "cargo doc",
+                  "make build", "make test", "make check", "make lint",
+                  "npm test", "npm run build", "npm run test", "npm run lint",
+                  "pnpm test", "pnpm run build", "pnpm run test", "pnpm run lint",
+                  "yarn test", "yarn build", "yarn lint",
+                  "pytest", "python3 -m pytest", "go build", "go test", "go vet",
+                  "grep", "rg", "ls", "cat", "head", "tail", "wc", "sort", "uniq"]
+                 | map("Bash(" + . + " *)"))
+            )
+          end
       ' "${@:2}" > "$settings_file" || { rm -f "$settings_file"; return 1; }
       REVIEWER_AGENT_TMP="$settings_file"
       # $model is the reviewer's claude alias ("sonnet" by default), which bravebot
@@ -99,6 +114,8 @@ bot_review_agent_cmd() {
       # What a program the session starts must not read. The settings file's Read
       # rules say the same to the file tools; these say it to `run`.
       for path in "$HOME/.ssh" "$HOME/.config/gh" "$BOT_DIR/.envrc" \
+          "$HOME/.git-credentials" "$HOME/.netrc" "$HOME/.claude.json" "$HOME/.claude/settings.json" \
+          "$HOME/.bravebot/gateway-keys.json" "$HOME/.aws" \
           "${REVIEWER_GH_CONFIG_DIR:-}" "${GH_CONFIG_DIR:-}"; do
         [ -n "$path" ] && [ -e "$path" ] && REVIEWER_AGENT_CMD+=(--sandbox-deny-read "$path")
       done

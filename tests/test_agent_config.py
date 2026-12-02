@@ -237,9 +237,49 @@ def test_bravebot_gets_the_allow_rules_claude_gets(tmp_dir):
     ).stdout.splitlines()
     with open(out[out.index("--settings") + 1]) as f:
         written = json.load(f)["permissions"]
-    assert written["allow"] == given["permissions"]["allow"]
+    assert written["allow"][:2] == given["permissions"]["allow"]
     assert written["deny"][:2] == given["permissions"]["deny"]
     assert len(written["deny"]) == 4
+
+
+def test_bravebot_may_ask_git_about_this_runs_worktrees_and_nothing_wider(tmp_dir):
+    """A one-shot run has nobody to ask, so a line no allow rule covers is refused
+    and the run exits 4. The workers read the PR's history with `git -C <worktree>`,
+    so those read-only subcommands are allowed for this run's own worktrees; no rule
+    names the home directory, a write subcommand or a bare git."""
+    given = {"permissions": {"allow": ["Edit(//w/**)"], "deny": []}}
+    out = review_cmd(
+        tmp_dir, "bravebot", settings=json.dumps(given, separators=(",", ":"))
+    ).stdout.splitlines()
+    with open(out[out.index("--settings") + 1]) as f:
+        allow = json.load(f)["permissions"]["allow"]
+    assert allow[0] == "Edit(//w/**)"
+    git = [rule for rule in allow if rule.startswith("Bash(git ")]
+    assert git, allow
+    work = f"{tmp_dir}/work"
+    for rule in git:
+        assert rule.startswith(f"Bash(git -C {work}/pr_*/source "), rule
+        assert rule.endswith(" *)"), rule
+    subcommands = {rule.split("/source ")[1].split(" ")[0] for rule in git}
+    assert {"log", "show", "diff"} <= subcommands
+    assert not subcommands & {"commit", "push", "checkout", "reset", "fetch", "config"}
+    assert not any(rule.startswith("Bash(*") for rule in allow)
+    for command in ("grep", "rg", "ls", "cat", "head", "tail", "wc"):
+        assert f"Bash({command} *)" in allow, command
+    assert not any(
+        rule.startswith(("Bash(rm", "Bash(curl", "Bash(sh")) for rule in allow
+    )
+    for command in ("cargo test", "cargo build", "make test", "pytest", "go test"):
+        assert f"Bash({command} *)" in allow, command
+    assert not any(
+        rule.startswith(("Bash(cargo publish", "Bash(npm publish")) for rule in allow
+    )
+
+
+def test_claude_gets_no_git_rule_from_the_bravebot_command_line(tmp_dir):
+    """claude's settings are review-session-settings.py's alone."""
+    result = review_cmd(tmp_dir, "claude")
+    assert "git -C" not in result.stdout
 
 
 def test_an_agent_that_cannot_review_is_refused(tmp_dir):
