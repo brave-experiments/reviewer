@@ -1598,6 +1598,36 @@ class TestReviewRequestQueue:
         assert len(self._read(os.path.join(tmp_dir, "collect.log"))) == 1
         assert "exited 2" in result.stderr
 
+    def test_a_bravebot_session_that_only_had_calls_refused_is_not_a_failed_review(
+        self, tmp_dir
+    ):
+        """bravebot exits 4 when its rules refused a call, where claude exits 0 for
+        the same session. The collector still posts what the validators wrote, so
+        the poll must not report that review as failed; any other code still is."""
+        fake = os.path.join(tmp_dir, "fake-bravebot")
+        for rc, failed in ((4, False), (2, True)):
+            with open(fake, "w") as f:
+                f.write(f"#!/bin/bash\nexit {rc}\n")
+            os.chmod(fake, 0o755)
+            result, _, _ = self._run(
+                self.JOB,
+                tmp_dir,
+                self._stubs(tmp_dir, queue="101"),
+                {
+                    "REVIEWER_AGENT": "bravebot",
+                    "REVIEWER_BRAVEBOT_BIN": fake,
+                    "GH_CONFIG_DIR": tmp_dir,
+                    "REVIEW_REQUESTED_MAX_PRS": "1",
+                },
+            )
+            assert ("Review of #101 failed" in result.stderr) == failed, (
+                rc,
+                result.stderr,
+            )
+            assert (result.returncode != 0) == failed, (rc, result.stderr)
+            assert f"exited {rc}" in result.stderr
+            assert len(self._read(os.path.join(tmp_dir, "collect.log"))) >= 1
+
     def test_the_session_loads_no_mcp_server(self, tmp_dir):
         """The PR under review is untrusted text, and a server in the operator's
         ~/.claude.json can hold their own accounts."""

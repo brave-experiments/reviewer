@@ -1577,7 +1577,9 @@ Validation:
 The source tree at the PR head is at: {source_path}
 File paths are relative to it. Read it with the Read, Grep and Glob tools, or
 with shell commands that spell out absolute paths under it. A scheduled run
-refuses a command that `cd`s into it or holds the path in a shell variable.{base_note}
+refuses a command that `cd`s into it or holds the path in a shell variable, and
+refuses one whose `directory` is the tree: run git as `git -C <that path> log ...`
+from the default directory instead.{base_note}
 
 Reviewers who read only the diff proposed the candidates above. Their claims come from a diff and a rule summary, so any of them may be wrong. A comment posted on a wrong claim costs the author time and the bot its credibility; a dropped candidate costs nothing. Do not keep a candidate until you have proved it from the code.
 

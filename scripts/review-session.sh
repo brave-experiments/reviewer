@@ -92,6 +92,10 @@ RC=0
     "${REVIEWER_AGENT_CMD[@]}" </dev/null
 ) || RC=$?
 [ "$RC" -eq 0 ] || echo "The review session exited $RC; collecting what it wrote." >&2
+if [ "$RC" -eq 4 ] && [ "${REVIEWER_AGENT:-claude}" = "bravebot" ]; then
+  echo "bravebot refused a call the rules do not allow (BB1004); not a failed review." >&2
+  RC=0
+fi
 
 python3 "$SKILL_DIR/collect-results.py" --work-dir "$WORK_DIR" "${AUTO[@]}" || RC=$?
 exit "$RC"
