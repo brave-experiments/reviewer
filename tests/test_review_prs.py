@@ -250,6 +250,21 @@ class TestOmission:
             prep.omitted_reason(path, f"diff --git a/{path} b/{path}\n{body}") == reason
         )
 
+    def test_long_digests_are_left_out_of_the_diff_text(self, prep):
+        """A package manager pin's digest made every prompt unreadable."""
+        hexd = "755ce2fe3c05bfd7bb412b42aff3c5c55cd38c529c6eca810475497ae36746c5"
+        b64 = "A" * 20 + "b" * 20 + "+/" * 10 + "=="
+        line = f'  "packageManager": "pnpm@11.28.2+sha512.{hexd}{hexd}",'
+        assert prep.redact_digests(line) == (
+            '  "packageManager": "pnpm@11.28.2+sha512.<digest omitted>",'
+        )
+        assert prep.redact_digests(f'"integrity": "sha512-{b64}"') == (
+            '"integrity": "sha512-<digest omitted>"'
+        )
+        short = "commit 0123abcd and sha256.abc123"
+        assert prep.redact_digests(short) == short
+        assert prep.redact_digests("a\n+b\nc") == "a\n+b\nc"
+
     def test_stub_says_what_changed(self, prep):
         s = "diff --git a/yarn.lock b/yarn.lock\nnew file mode 100644\n--- /dev/null\n+++ b/yarn.lock\n+a\n+b"
         assert prep.section_stub("yarn.lock", s, "lockfile") == (
