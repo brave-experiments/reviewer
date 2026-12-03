@@ -540,6 +540,24 @@ def section_hash(section):
     return hashlib.sha256("\n".join(kept).encode()).hexdigest()[:16]
 
 
+# A digest such as the `+sha512.<128 hex>` pnpm pins in package.json's
+# `packageManager`, or the `sha512-<base64>` of an npm integrity field. No rule
+# reads one, and an agent's Read tool refuses a file holding a long run of
+# lower-case characters as a credential: on #4935 that one line made 14 of 15
+# detect prompts and the diff pages unreadable, and the PR went unreviewed.
+_DIGEST_RE = re.compile(
+    r"\b(sha(?:1|224|256|384|512))([.:-])(?:[0-9a-f]{40,}|[A-Za-z0-9+/]{40,}={0,2})"
+)
+
+
+def redact_digests(text):
+    """`text` with each long content digest replaced by `<algorithm><sep><digest omitted>`.
+
+    Lines and their order are untouched, so line ranges still match the real diff.
+    """
+    return _DIGEST_RE.sub(r"\1\2<digest omitted>", text)
+
+
 # No rule reads these, yet every subagent paid for them; each becomes one stub line.
 _LOCKFILES = frozenset(
     {
@@ -1994,6 +2012,9 @@ def process_pr(
     hashes_file = os.path.join(pr_work_dir, "file_hashes.json")
     with open(hashes_file, "w") as f:
         json.dump(hashes, f, indent=2, sort_keys=True)
+    # After hashing, so the hashes recorded for earlier reviews still match.
+    # Everything below, the prompts, diff.patch and the label diff, reads these.
+    sections = {path: redact_digests(s) for path, s in sections.items()}
 
     if prior_hashes:
         changed = [p for p in sections if prior_hashes.get(p) != hashes[p]]
