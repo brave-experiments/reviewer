@@ -68,7 +68,21 @@ crontab lines built with the helpers in `scripts/lib/cron-jobs.sh`:
 | `schedule_review` | the `review-prs` sweeps and the poll for requested reviews |
 | `schedule_maintenance` | everything else: pattern search, the repo sync |
 
-A group a project has no jobs in is simply not defined. For example:
+A group a project has no jobs in is simply not defined.
+
+**Requesting reviews without a workflow.** A profile can set `"requestReviews": true`
+in its `profile.json` to have the schedule request a review from the reviewer account,
+in place of a `pull_request_target` workflow in the PR repository. The job
+(`scripts/request-reviews.sh`, every five minutes, two minutes ahead of the
+review-request poll) uses no model, so it costs no tokens. It requests a review on an
+open PR whose author is an org member and that is not a draft, when the reviewer has
+never reviewed it, when it has new commits since the reviewer's last review, or when it
+was marked ready for review again. A draft is skipped until it is marked ready.
+bravebot sets it; brave-core leaves it off, and turning it on there is that one key plus
+`make schedules` (delete its workflow in the same change). `scripts/request-reviews.sh
+--dry-run` says what it would request. It gives up on a PR not updated in three days and
+makes at most ten requests a run (`REQUEST_REVIEWS_MAX_AGE_DAYS`,
+`REQUEST_REVIEWS_MAX_REQUESTS`). For example:
 
 ```sh
 schedule_run() {

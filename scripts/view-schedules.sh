@@ -132,7 +132,9 @@ while IFS= read -r line; do
 
   # Extract the task name from the command
   task_name=""
-  if [[ "$command" == *"review-requested.sh"* ]]; then
+  if [[ "$command" == *"request-reviews.sh"* ]]; then
+    task_name="request reviews"
+  elif [[ "$command" == *"review-requested.sh"* ]]; then
     task_name="review requests"
   elif [[ "$command" == *"review-session.sh"* ]]; then
     task_name="review-prs"
