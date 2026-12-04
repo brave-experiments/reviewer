@@ -33,7 +33,13 @@ asks which to reconfigure, or to add a new one. A new config takes its repositor
 from the first existing config. It never takes that config's reviewer account: you give the
 second bot's own username and log in to it, as you did for the first. The reviewer's `gh`
 login already lives in a directory per account (`~/.config/gh-<username>`), so two accounts
-do not touch each other.
+do not touch each other, provided each is logged in with `--insecure-storage` (`make setup`
+does this). Logins kept in the system keyring are shared by every directory, and the
+last one in replaces the others' tokens; see [reviewer account](reviewer-account.md).
+
+A new named config of the same org starts from the default config's `org-members.txt`.
+Listing the org's members with an account that does not belong to it returns only the
+public ones, and a PR whose author is missing from the list gets no review request.
 
 A named config also asks for a **minute offset** (`schedules.minuteOffset`). It is added to
 each minute of every job so the two bots do not poll GitHub at the same moments.

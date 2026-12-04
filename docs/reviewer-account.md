@@ -13,8 +13,10 @@ The reviewer is required. `reviewer.username` in `config.json` is validated when
 `make setup` asks for the reviewer's username, saves it as `reviewer.username`, and walks you through the login:
 
 ```bash
-GH_CONFIG_DIR=~/.config/gh-<reviewer> gh auth login --hostname github.com --web --skip-ssh-key
+GH_CONFIG_DIR=~/.config/gh-<reviewer> gh auth login --hostname github.com --web --skip-ssh-key --insecure-storage
 ```
+
+`--insecure-storage` matters when a checkout runs more than one reviewer (see [instances](instances.md)). Without it gh keeps the token in the system keyring, which every `GH_CONFIG_DIR` shares, so each login replaces the previous one's token and `gh auth token` then returns the wrong account's token from any directory. Every job of the account whose token was replaced stops at `as-reviewer.sh` with "resolves to '<other>', not '<reviewer>'". With the flag the token is written to `hosts.yml` in that account's own directory (mode 600), and the accounts do not touch each other. Log an account out (`gh auth logout`) before logging it in again this way if an earlier login used the keyring.
 
 Setup offers to run that for you. Sign in to github.com as the reviewer first (a private window if you are signed in as someone else); gh prints a one-time code to enter at github.com/login/device. Setup then checks that the login resolves to the reviewer and reports the reviewer's access to the PR repository.
 
