@@ -84,6 +84,38 @@ bot_cron_review() {
     "$1" "${slots:+ --slots $slots}" "${model:+ --model $model}" "$2"
 }
 
+# Does this project's profile turn on a flag? Reads a top-level boolean from
+# projects/<profile>/profile.json when the schedules are installed, so a tracked
+# file decides it, the same on every machine. Absent, false or unreadable is off.
+#
+#   bot_cron_profile_flag requestReviews && bot_cron_request_reviews "<schedule>"
+bot_cron_profile_flag() {
+  local file="$BOT_PROFILE_DIR/profile.json"
+  [ -f "$file" ] || return 1
+  [ "$(jq -r --arg k "$1" '.[$k] == true' "$file" 2>/dev/null)" = "true" ]
+}
+
+# The job that requests a review from the reviewer account on the PRs that need
+# one (scripts/request-reviews.sh), in place of a pull_request_target workflow in
+# the PR repository. It uses no model, so no gate stands in front of it: the
+# script is itself the cheap question. It also skips the git sync the other jobs
+# do, because it runs the checkout's scripts and fetches nothing from the repo
+# under review. Its lock is its own, not a review-prs slot, so a day of long
+# reviews cannot starve it, and a run that outlives the gap just makes the next
+# one skip. Silent when there is nothing to request: only a request made, or a
+# failure, reaches the log.
+#
+#   bot_cron_request_reviews "<schedule>"
+bot_cron_request_reviews() {
+  local log="request-reviews-cron.log"
+  local line="$(bot_cron_offset_minutes "$1") cd $PROJECT_ROOT"
+  [ -n "${BOT_INSTANCE:-}" ] && line="$line && export BOT_INSTANCE=$BOT_INSTANCE"
+  line="$line && source .envrc"
+  printf '%s && %s >> %s/%s 2>&1\n' "$line" \
+    "$(bot_cron_as_reviewer "./scripts/with-lock.sh request-reviews --timeout 600 -- ./scripts/request-reviews.sh")" \
+    "$LOG_DIR" "$log"
+}
+
 # Wrap a command so it runs as the reviewer account (scripts/as-reviewer.sh).
 # Always wrapped: as-reviewer.sh reads config.json when the job fires and stops
 # if reviewer.username is unset or not logged in.

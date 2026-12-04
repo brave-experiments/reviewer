@@ -333,11 +333,97 @@ class TestProjectSchedules:
 
     @staticmethod
     def _jobs(block):
+        """The review jobs: every cron line but the request-reviews one, which
+        has no gate, no git sync and no review-prs slot (see _request_jobs)."""
         return [
             line
             for line in block.splitlines()
             if re.match(r"^[0-9*]", line)  # a cron line, not a comment or SHELL=
+            and "request-reviews.sh" not in line
         ]
+
+    @staticmethod
+    def _request_jobs(block):
+        return [
+            line
+            for line in block.splitlines()
+            if re.match(r"^[0-9*]", line) and "request-reviews.sh" in line
+        ]
+
+    def test_bravebot_requests_reviews_itself_every_five_minutes(self, tmp_dir):
+        """The workflow that did this needed pull_request_target. A schedule on
+        this machine, as the reviewer, needs nothing from the repository."""
+        (job,) = self._request_jobs(self._render(tmp_dir, "bravebot"))
+        minutes = [int(m) for m in job.split()[0].split(",")]
+        assert len(minutes) == 12
+        assert all(b - a == 5 for a, b in zip(minutes, minutes[1:]))
+        assert job.split()[1:5] == ["*", "*", "*", "*"]
+        assert (
+            "&& ./scripts/as-reviewer.sh -- ./scripts/with-lock.sh request-reviews "
+            "--timeout 600 -- ./scripts/request-reviews.sh " in job
+        )
+        assert job.endswith(" >> {BOT}/logs/request-reviews-cron.log 2>&1")
+
+    def test_requesting_reviews_costs_no_tokens(self, tmp_dir):
+        """No agent session, model or review slot appears in the line: it is one
+        GitHub query, so there is nothing to gate and nothing to bill."""
+        (job,) = self._request_jobs(self._render(tmp_dir, "bravebot"))
+        for word in ("claude", "bravebot ", "review-session", "--model", "review-prs"):
+            assert word not in job, word
+
+    def test_requesting_reviews_is_off_for_brave_core(self, tmp_dir):
+        """brave-core keeps its workflow until its profile asks for this, and its
+        crontab must not change in the meantime (the golden file says the same)."""
+        assert self._request_jobs(self._render(tmp_dir, "brave-core")) == []
+
+    def test_brave_core_can_turn_requesting_reviews_on_in_its_profile(self, tmp_dir):
+        bot = self._bot_dir(tmp_dir, "brave-core")
+        path = os.path.join(bot, "projects", "brave-core", "profile.json")
+        with open(path) as f:
+            profile = json.load(f)
+        profile["requestReviews"] = True
+        with open(path, "w") as f:
+            json.dump(profile, f)
+        result = subprocess.run(
+            [os.path.join(bot, "scripts", "sync-schedules.sh"), "--print"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        (job,) = self._request_jobs(result.stdout)
+        assert "./scripts/request-reviews.sh" in job
+        # off bravebot's minutes, so two deployments on one machine do not poll at once
+        core = set(job.split()[0].split(","))
+        (theirs,) = self._request_jobs(
+            self._render(os.path.join(tmp_dir, "other"), "bravebot")
+        )
+        assert not core & set(theirs.split()[0].split(","))
+
+    @pytest.mark.parametrize("value", [False, "true", 1, None])
+    def test_only_a_json_true_turns_requesting_reviews_on(self, tmp_dir, value):
+        bot = self._bot_dir(tmp_dir, "bravebot")
+        path = os.path.join(bot, "projects", "bravebot", "profile.json")
+        with open(path) as f:
+            profile = json.load(f)
+        profile["requestReviews"] = value
+        with open(path, "w") as f:
+            json.dump(profile, f)
+        result = subprocess.run(
+            [os.path.join(bot, "scripts", "sync-schedules.sh"), "--print"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert self._request_jobs(result.stdout) == []
+
+    def test_the_request_runs_two_minutes_before_the_poll(self, tmp_dir):
+        """So a request made on one run is answered by the next poll."""
+        block = self._render(tmp_dir, "bravebot")
+        (request,) = self._request_jobs(block)
+        poll = self._review_request_job(tmp_dir, "bravebot")
+        a = [int(m) for m in request.split()[0].split(",")]
+        b = [int(m) for m in poll.split()[0].split(",")]
+        assert [(y - x) % 60 for x, y in zip(a, b)] == [2] * 12
 
     @classmethod
     def _review_request_job(cls, tmp_dir, profile):

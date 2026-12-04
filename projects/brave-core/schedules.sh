@@ -26,6 +26,19 @@ schedule_review() {
     "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review review-prs '1d open --auto --reviewer-priority' 3 "$BOT_REVIEW_MODEL")")" \
     "review-prs-cron.log"
 
+  # Off. Set "requestReviews": true in projects/brave-core/profile.json and run
+  # `make schedules` to have this machine request the reviews (no model, no
+  # tokens) instead of a pull_request_target workflow in the PR repository.
+  if bot_cron_profile_flag requestReviews; then
+    echo ""
+    echo "# Request a review from the bot on new PRs, new commits and drafts marked ready"
+    echo "# No model and no gate: one GraphQL query, and a request only for a member's PR."
+    echo "# Every 5 min, two minutes before the poll below so a request is answered on its"
+    echo "# next run. Minutes are offset from bravebot's copy of this job."
+    echo "# On because projects/brave-core/profile.json sets \"requestReviews\": true."
+    bot_cron_request_reviews "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
+  fi
+
   echo ""
   echo "# Review requested from the bot, or an org member pinging it — skip unless someone asked"
   echo "# Gate check runs before git sync to avoid wasted fetches (288 runs/day, most exit early)"
