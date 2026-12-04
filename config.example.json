@@ -13,6 +13,7 @@
     "ghConfigDir": null,
     "agent": "claude",
     "claudeBin": null,
+    "claudeModel": null,
     "bravebotBin": null,
     "bravebotModel": null
   },

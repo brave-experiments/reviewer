@@ -38,6 +38,10 @@ do not touch each other.
 A named config also asks for a **minute offset** (`schedules.minuteOffset`). It is added to
 each minute of every job so the two bots do not poll GitHub at the same moments.
 
+Every config also asks which **model** its agent uses (`reviewer.claudeModel` or
+`reviewer.bravebotModel`; see [review agents](review-agents.md#models)). They are separate, so
+one checkout can run a Claude reviewer and a second reviewer account on an OpenAI model.
+
 ## Schedules
 
 ```sh

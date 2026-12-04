@@ -10,8 +10,9 @@
 #   REVIEWER_USERNAME (reviewer.username, required: the one GitHub account the
 #   scheduled jobs act as), REVIEWER_GH_CONFIG_DIR (its gh config directory),
 #   REVIEWER_AGENT (reviewer.agent: claude | bravebot; the agent scheduled reviews run),
-#   REVIEWER_CLAUDE_BIN, REVIEWER_BRAVEBOT_BIN, REVIEWER_BRAVEBOT_MODEL,
-#   BOT_REVIEW_MODEL, BOT_AGENT_TOOLS, BOT_BP_DOCS_DIR,
+#   REVIEWER_CLAUDE_BIN, REVIEWER_BRAVEBOT_BIN, REVIEWER_BRAVEBOT_MODEL
+#   (reviewer.bravebotModel), BOT_REVIEW_MODEL (BOT_REVIEW_MODEL in the environment,
+#   else reviewer.claudeModel, else sonnet), BOT_AGENT_TOOLS, BOT_BP_DOCS_DIR,
 #   BOT_TARGET_REPO_DIR (absolute; prefer over the raw BOT_TARGET_REPO_PATH)
 #   BOT_INSTANCE (named config in force, empty for config.json) and BOT_STATE_DIR
 #   (where that config keeps its cache, locks and attempt counts)
@@ -21,6 +22,7 @@
 
 BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$BOT_DIR/scripts/lib/instances.sh"
+source "$BOT_DIR/scripts/lib/models.sh"
 
 # BOT_INSTANCE picks a named config (config.<name>.json) and its own state
 # directory; unset is the default config.json and .ignore/, as it always was.
@@ -144,10 +146,13 @@ REVIEWER_CLAUDE_BIN=$(bot_config '.reviewer.claudeBin')
 # mid-session, on whichever tool the skill reaches for last.
 BOT_AGENT_TOOLS="Bash,Read,Glob,Grep,Write,Edit,Task,WebFetch"
 
-# Model for a /review-prs session, sweep or review request alike. The session
-# only runs scripts and launches subagents that pick their own model, so it
-# needs no Opus; on a large sweep its own context is re-read on every turn.
-BOT_REVIEW_MODEL="${BOT_REVIEW_MODEL:-sonnet}"
+# Model for a /review-prs session, sweep or review request alike, when claude runs
+# it. The session only runs scripts and launches subagents that pick their own
+# model, so it needs no Opus; on a large sweep its own context is re-read on every
+# turn. BOT_REVIEW_MODEL in the environment wins, then this config's
+# reviewer.claudeModel (set by `make setup`, so each instance has its own), then sonnet.
+REVIEWER_CLAUDE_MODEL=$(bot_config '.reviewer.claudeModel')
+BOT_REVIEW_MODEL="${BOT_REVIEW_MODEL:-${REVIEWER_CLAUDE_MODEL:-sonnet}}"
 
 # Agent for a scheduled /review-prs session or ping reply. REVIEWER_AGENT in
 # the environment wins over reviewer.agent. See scripts/lib/review-agent.sh.
@@ -178,6 +183,17 @@ if [ -n "$_missing" ]; then
   return 1 2>/dev/null || exit 1
 fi
 
+# A model name is written into crontab lines and command lines, so one that is not
+# shaped like a model name stops the job rather than reach a shell.
+REVIEWER_BRAVEBOT_MODEL_CONFIGURED=$(bot_config '.reviewer.bravebotModel')
+for _model in "$BOT_REVIEW_MODEL" "$REVIEWER_BRAVEBOT_MODEL_CONFIGURED" "${REVIEWER_BRAVEBOT_MODEL:-}"; do
+  if [ -n "$_model" ] && ! bot_model_name_ok "$_model"; then
+    echo "Error: '$_model' is not a usable model name (letters, digits and . _ : / @ + - only); see reviewer.claudeModel and reviewer.bravebotModel in $BOT_CONFIG_FILE." >&2
+    return 1 2>/dev/null || exit 1
+  fi
+done
+unset _model REVIEWER_BRAVEBOT_MODEL_CONFIGURED
+
 # Fall back to 'claude' if claudeBin is not set
 if [ -z "$REVIEWER_CLAUDE_BIN" ]; then
   REVIEWER_CLAUDE_BIN="$(which claude 2>/dev/null || echo "claude")"
@@ -201,7 +217,7 @@ export BOT_DIR BOT_CONFIG_FILE BOT_INSTANCE BOT_STATE_DIR
 export BOT_PROJECT_NAME BOT_ORG BOT_PR_REPO BOT_ISSUE_REPO BOT_DEFAULT_BRANCH BOT_TARGET_REPO_PATH BOT_TARGET_REPO_DIR
 export BOT_PROFILE BOT_PROFILE_DIR
 export REVIEWER_USERNAME REVIEWER_GH_CONFIG_DIR
-export REVIEWER_CLAUDE_BIN REVIEWER_AGENT
+export REVIEWER_CLAUDE_BIN REVIEWER_AGENT REVIEWER_CLAUDE_MODEL
 export REVIEWER_BRAVEBOT_MODEL REVIEWER_BRAVEBOT_BIN
 export BOT_AGENT_TOOLS BOT_REVIEW_MODEL
 export BOT_BP_DOCS_DIR BOT_BP_DOCS_DIR_ABS
