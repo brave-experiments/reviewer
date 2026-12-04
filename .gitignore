@@ -3,6 +3,9 @@
 
 # Project config - user-specific (template: config.example.json)
 config.json
+# Named instances (config.<name>.json, see docs/instances.md) are user-specific too
+/config.*.json
+!/config.example.json
 
 # Trusted reviewers allowlist - user-specific
 scripts/trusted-reviewers.txt
