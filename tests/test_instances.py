@@ -439,3 +439,34 @@ class TestSetupFlags:
     def test_make_init_is_setup(self):
         with open(os.path.join(REPO_ROOT, "Makefile")) as f:
             assert "setup init:" in f.read()
+
+    @staticmethod
+    def _setup_source():
+        with open(os.path.join(REPO_ROOT, "scripts", "setup.sh")) as f:
+            return f.read()
+
+    def test_every_reviewer_login_keeps_its_token_in_its_own_directory(self):
+        # Without --insecure-storage gh uses the system keyring, shared by every
+        # GH_CONFIG_DIR: a second reviewer's login replaces the first one's token.
+        logins = [
+            line
+            for line in self._setup_source().splitlines()
+            if "gh auth login" in line or "reviewer_gh auth login" in line
+        ]
+        assert logins
+        for line in logins:
+            assert "--insecure-storage" in line, line
+
+    def test_an_empty_directory_is_not_taken_for_a_login(self):
+        # `gh auth token` falls back to the shared keyring, so it answers for a
+        # directory that holds no login; `gh auth status` does not.
+        assert "reviewer_gh auth status" in self._setup_source()
+
+    def test_a_named_config_of_the_same_org_starts_from_the_default_members(self):
+        source = self._setup_source()
+        assert 'cp "$DEFAULT_MEMBERS_FILE" "$ORG_MEMBERS_FILE"' in source
+        assert '"$DEFAULT_ORG" = "$BOT_ORG"' in source
+
+    def test_the_docs_give_the_insecure_storage_login(self):
+        with open(os.path.join(REPO_ROOT, "docs", "reviewer-account.md")) as f:
+            assert "--skip-ssh-key --insecure-storage" in f.read()

@@ -433,8 +433,18 @@ echo ""
 ORG_MEMBERS_FILE="$BOT_STATE_DIR/org-members.txt"
 mkdir -p "$BOT_STATE_DIR"
 
+# `gh api /orgs/<org>/members` lists only the public members unless the account
+# asking belongs to the org, so a list fetched here can be far shorter than the
+# real one -- and every author missing from it is skipped by the review jobs. A
+# named config of the same org therefore starts from the default config's list.
+DEFAULT_MEMBERS_FILE="$(bot_instance_state_dir "")/org-members.txt"
+DEFAULT_ORG=$(jq -r '.project.org // empty' "$(bot_instance_config "")" 2>/dev/null || true)
+
 if [ -f "$ORG_MEMBERS_FILE" ]; then
   echo "✓ Org members file found: $(wc -l < "$ORG_MEMBERS_FILE") members"
+elif [ -n "$BOT_INSTANCE" ] && [ -s "$DEFAULT_MEMBERS_FILE" ] && [ "$DEFAULT_ORG" = "$BOT_ORG" ]; then
+  cp "$DEFAULT_MEMBERS_FILE" "$ORG_MEMBERS_FILE"
+  echo "✓ Copied the default config's org members: $(wc -l < "$ORG_MEMBERS_FILE") members of $BOT_ORG"
 else
   echo "No org members cache found."
   if [ -t 0 ]; then
@@ -447,6 +457,8 @@ else
     echo "  Fetching members of $BOT_ORG..."
     if gh api "/orgs/$BOT_ORG/members" --paginate --jq '.[].login' > "$ORG_MEMBERS_FILE" 2>/dev/null; then
       echo "  ✓ Wrote $(wc -l < "$ORG_MEMBERS_FILE") members to $ORG_MEMBERS_FILE"
+      echo "    (Only public members are listed unless the gh account in use belongs to $BOT_ORG;"
+      echo "     a PR from anyone missing is skipped. Check the count.)"
     else
       echo "  ⚠️  Failed to fetch org members (check gh auth and org access)"
       echo "     Create it manually: one GitHub username per line"
@@ -503,8 +515,12 @@ REVIEWER_LOGGED_IN=false
   mkdir -p "$REVIEWER_GH_CONFIG_DIR"
   chmod 700 "$REVIEWER_GH_CONFIG_DIR"
 
+  # `gh auth token` alone is not proof of a login here: gh falls back to the system
+  # keyring, which every GH_CONFIG_DIR shares, so an empty directory can hand back
+  # another reviewer's token. `gh auth status` only reports what this directory holds.
   REVIEWER_LOGIN=""
-  if reviewer_gh auth token --hostname github.com >/dev/null 2>&1; then
+  if reviewer_gh auth status --hostname github.com >/dev/null 2>&1 \
+     && reviewer_gh auth token --hostname github.com >/dev/null 2>&1; then
     REVIEWER_LOGIN=$(reviewer_login)
   fi
 
@@ -513,22 +529,25 @@ REVIEWER_LOGGED_IN=false
     echo ""
     echo "  The login is stored in $REVIEWER_GH_CONFIG_DIR"
     echo "  (GH_CONFIG_DIR points gh there; your own gh config is not touched)."
+    echo "  --insecure-storage keeps the token in that directory's hosts.yml (mode 600). Without"
+    echo "  it gh uses the system keyring, which every GH_CONFIG_DIR shares: logging a second"
+    echo "  reviewer in would replace the first one's token."
     echo ""
     echo "  1. Open https://github.com in a browser signed in as $REVIEWER_USERNAME."
     echo "     If you are signed in as someone else, use a private window."
     echo "  2. Run:"
-    echo "       GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key"
+    echo "       GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key --insecure-storage"
     echo "  3. gh prints a one-time code and opens github.com/login/device."
     echo "     Enter the code as $REVIEWER_USERNAME and authorize."
     echo ""
     echo "  To use a personal access token instead (classic, 'repo' scope):"
-    echo "       GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --with-token"
+    echo "       GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --with-token --insecure-storage"
     echo ""
     if [ -t 0 ]; then
       read -p "  Run step 2 now? (Y/n) " -n 1 -r
       echo
       if [[ ! $REPLY =~ ^[Nn]$ ]]; then
-        reviewer_gh auth login --hostname github.com --web --skip-ssh-key || true
+        reviewer_gh auth login --hostname github.com --web --skip-ssh-key --insecure-storage || true
         REVIEWER_LOGIN=$(reviewer_login)
       fi
     fi
@@ -543,7 +562,7 @@ REVIEWER_LOGGED_IN=false
     echo "   '$REVIEWER_USERNAME'. Scheduled reviews refuse to run as the wrong account."
     echo "   Log that one out, then sign in again as $REVIEWER_USERNAME:"
     echo "     GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth logout --hostname github.com"
-    echo "     GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key"
+    echo "     GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key --insecure-storage"
   else
     REVIEWER_LOGGED_IN=true
     echo "✓ Reviewer '$REVIEWER_LOGIN' is logged in ($REVIEWER_GH_CONFIG_DIR)"
@@ -619,7 +638,7 @@ if [ ! -d "$BOT_TARGET_REPO_DIR/.git" ] && [ ! -f "$BOT_TARGET_REPO_DIR/.git" ];
   NEXT+=("Clone $BOT_PR_REPO to $BOT_TARGET_REPO_DIR (or fix project.targetRepoPath in config.json)")
 fi
 if [ "$REVIEWER_LOGGED_IN" != true ]; then
-  NEXT+=("Log in the reviewer: GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key")
+  NEXT+=("Log in the reviewer: GH_CONFIG_DIR=$REVIEWER_GH_CONFIG_DIR gh auth login --hostname github.com --web --skip-ssh-key --insecure-storage")
 fi
 if [ "$SCHEDULES_INSTALLED" != true ]; then
   NEXT+=("Run 'make schedules INSTANCE=${BOT_INSTANCE:-default}' to install the cron jobs (or re-run 'make setup'); a changed agent needs it again")
