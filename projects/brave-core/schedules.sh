@@ -26,10 +26,11 @@ schedule_review() {
     "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review review-prs '1d open --auto --reviewer-priority' 3 "$BOT_REVIEW_MODEL")")" \
     "review-prs-cron.log"
 
-  # On: projects/brave-core/profile.json sets "requestReviews": true. Set it
-  # false (or remove it) and run `make schedules` to stop this machine requesting
-  # the reviews.
-  if bot_cron_profile_flag requestReviews; then
+  # On: projects/brave-core/profile.json sets "requestReviews": true, and so does
+  # having more than one config (see bot_cron_request_reviews_enabled). Set it
+  # false (in the profile, or schedules.requestReviews in one config) and run
+  # `make schedules` to stop that one requesting the reviews.
+  if bot_cron_request_reviews_enabled; then
     echo ""
     echo "# Request a review from the bot on new PRs, new commits and drafts marked ready"
     echo "# No model and no gate: one GraphQL query, and a request only for a member's PR."

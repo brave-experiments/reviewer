@@ -249,6 +249,95 @@ class TestInstanceCron:
         assert TestInstallSchedulesByGroup and _CronHarness
 
 
+class TestInstanceRequestReviews:
+    """Two reviewer accounts on one repository each have to be asked for a review by
+    name, so with more than one config every instance runs the five-minute request
+    job for itself, whatever its profile says."""
+
+    @staticmethod
+    def _blocks(tmp_dir, profile, names=("second",), config=None, offset=None):
+        bot = TestProjectSchedules._bot_dir(tmp_dir, profile)
+        for name in names:
+            _write_instance(bot, name, username=f"{name}-bot", offset=offset)
+        if config is not None:
+            # After the instances are written, so only config.json gets it.
+            path = os.path.join(bot, "config.json")
+            with open(path) as f:
+                loaded = json.load(f)
+            loaded["schedules"] = config
+            with open(path, "w") as f:
+                json.dump(loaded, f)
+        result = subprocess.run(
+            [os.path.join(bot, "scripts", "sync-schedules.sh"), "--print"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        blocks = {}
+        current = None
+        for line in result.stdout.splitlines():
+            if line.startswith("# === reviewer (") and "scheduled jobs" in line:
+                current = line.split("(")[1].split(":")[0]
+                blocks[current] = []
+            elif current:
+                blocks[current].append(line)
+        return {k: "\n".join(v) for k, v in blocks.items()}
+
+    @pytest.mark.parametrize("profile", ["default", "brave-dev-loop"])
+    def test_a_profile_that_never_asked_requests_once_there_are_two_configs(
+        self, tmp_dir, profile
+    ):
+        blocks = self._blocks(tmp_dir, profile)
+        assert set(blocks) == {profile, f"{profile}@second"}
+        for block in blocks.values():
+            (job,) = TestProjectSchedules._request_jobs(block)
+            minutes = [int(m) for m in job.split()[0].split(",")]
+            assert len(minutes) == 12
+            assert all(b - a == 5 for a, b in zip(minutes, minutes[1:]))
+
+    def test_each_instance_requests_as_its_own_account(self, tmp_dir):
+        blocks = self._blocks(tmp_dir, "default")
+        (default_job,) = TestProjectSchedules._request_jobs(blocks["default"])
+        (second_job,) = TestProjectSchedules._request_jobs(blocks["default@second"])
+        assert "BOT_INSTANCE" not in default_job
+        assert "export BOT_INSTANCE=second && source .envrc" in second_job
+        assert "./scripts/as-reviewer.sh -- " in second_job
+
+    def test_a_single_config_requests_nothing_unless_asked(self, tmp_dir):
+        blocks = self._blocks(tmp_dir, "default", names=())
+        assert TestProjectSchedules._request_jobs(blocks["default"]) == []
+
+    def test_a_single_config_can_ask_for_it(self, tmp_dir):
+        blocks = self._blocks(
+            tmp_dir, "default", names=(), config={"requestReviews": True}
+        )
+        assert len(TestProjectSchedules._request_jobs(blocks["default"])) == 1
+
+    def test_one_config_can_opt_out_of_the_several_config_default(self, tmp_dir):
+        blocks = self._blocks(tmp_dir, "default", config={"requestReviews": False})
+        assert TestProjectSchedules._request_jobs(blocks["default"]) == []
+        assert len(TestProjectSchedules._request_jobs(blocks["default@second"])) == 1
+
+    def test_the_config_outranks_a_profile_that_asks(self, tmp_dir):
+        blocks = self._blocks(
+            tmp_dir, "brave-core", names=(), config={"requestReviews": False}
+        )
+        assert TestProjectSchedules._request_jobs(blocks["brave-core"]) == []
+
+    @pytest.mark.parametrize("value", ["true", 1, None])
+    def test_only_a_json_boolean_in_the_config_counts(self, tmp_dir, value):
+        blocks = self._blocks(
+            tmp_dir, "default", names=(), config={"requestReviews": value}
+        )
+        assert TestProjectSchedules._request_jobs(blocks["default"]) == []
+
+    def test_the_instances_do_not_poll_on_the_same_minutes(self, tmp_dir):
+        blocks = self._blocks(tmp_dir, "default", offset=2)
+        (a,) = TestProjectSchedules._request_jobs(blocks["default"])
+        (b,) = TestProjectSchedules._request_jobs(blocks["default@second"])
+        assert not set(a.split()[0].split(",")) & set(b.split()[0].split(","))
+
+
 class TestWorktreeOnly:
     def test_a_named_instance_does_not_reset_the_shared_checkout(self, tmp_dir):
         bot = TestProjectSchedules._bot_dir(tmp_dir, "brave-core")
