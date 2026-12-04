@@ -95,6 +95,34 @@ bot_cron_profile_flag() {
   [ "$(jq -r --arg k "$1" '.[$k] == true' "$file" 2>/dev/null)" = "true" ]
 }
 
+# Should this config's schedule request reviews from its reviewer account?
+# The first of these that has an answer decides:
+#
+#   1. schedules.requestReviews in this config (true or false), so one instance
+#      can be turned on or off whatever the profile says;
+#   2. requestReviews in the profile's profile.json (true or false);
+#   3. whether the checkout has more than one config. Two reviewer accounts on one
+#      repository each need their own request, since GitHub asks for a review from
+#      a named account, so every instance requests for itself.
+#
+# Only a JSON true or false counts at 1 and 2; anything else is no answer.
+#
+#   bot_cron_request_reviews_enabled && bot_cron_request_reviews "<schedule>"
+bot_cron_request_reviews_enabled() {
+  local answer file="$BOT_PROFILE_DIR/profile.json"
+  answer=$(jq -r '.schedules.requestReviews | if . == true or . == false then tostring else empty end' \
+    "$BOT_CONFIG_FILE" 2>/dev/null || true)
+  if [ -z "$answer" ] && [ -f "$file" ]; then
+    answer=$(jq -r '.requestReviews | if . == true or . == false then tostring else empty end' \
+      "$file" 2>/dev/null || true)
+  fi
+  case "$answer" in
+    true) return 0 ;;
+    false) return 1 ;;
+  esac
+  [ "$(bot_instances | wc -l)" -gt 1 ]
+}
+
 # The job that requests a review from the reviewer account on the PRs that need
 # one (scripts/request-reviews.sh), in place of a pull_request_target workflow in
 # the PR repository. It uses no model, so no gate stands in front of it: the

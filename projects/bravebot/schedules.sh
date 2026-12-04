@@ -22,13 +22,14 @@ schedule_review() {
     "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review review-prs '1d open --auto --reviewer-priority' 3 "$BOT_REVIEW_MODEL")")" \
     "review-prs-cron.log"
 
-  if bot_cron_profile_flag requestReviews; then
+  if bot_cron_request_reviews_enabled; then
     echo ""
     echo "# Request a review from the bot on new PRs, new commits and drafts marked ready"
     echo "# No model and no gate: one GraphQL query, and a request only for a member's PR."
     echo "# Replaces the pull_request_target workflow in the PR repository. Every 5 min,"
     echo "# two minutes before the poll below so a request is answered on its next run."
-    echo "# On because projects/bravebot/profile.json sets \"requestReviews\": true."
+    echo "# On because projects/bravebot/profile.json sets \"requestReviews\": true, or"
+    echo "# because this checkout has more than one config."
     bot_cron_request_reviews "1,6,11,16,21,26,31,36,41,46,51,56 * * * *"
   fi
 

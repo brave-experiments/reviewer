@@ -51,6 +51,13 @@ With one config these behave exactly as they did. Installing, viewing or removin
 instance's block never touches another's, even when they share a project name, because the
 marker carries the instance.
 
+Because GitHub asks for a review from a named account, two reviewers on one repository
+each need their own request. With more than one config, every instance therefore gets the
+five-minute `request-reviews.sh` job in its own block, run as its own account, with its
+minutes moved by its `schedules.minuteOffset`. This applies to every profile. A config can
+override it with `"schedules": {"requestReviews": true | false}`, which outranks both the
+profile's `requestReviews` and the several-config default; only a JSON boolean counts.
+
 ## One shared checkout, worktrees only
 
 Instances may share `project.targetRepoPath`. That is safe because a named instance only
