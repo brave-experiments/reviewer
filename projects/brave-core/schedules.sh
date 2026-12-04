@@ -26,9 +26,9 @@ schedule_review() {
     "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review review-prs '1d open --auto --reviewer-priority' 3 "$BOT_REVIEW_MODEL")")" \
     "review-prs-cron.log"
 
-  # Off. Set "requestReviews": true in projects/brave-core/profile.json and run
-  # `make schedules` to have this machine request the reviews (no model, no
-  # tokens) instead of a pull_request_target workflow in the PR repository.
+  # On: projects/brave-core/profile.json sets "requestReviews": true. Set it
+  # false (or remove it) and run `make schedules` to stop this machine requesting
+  # the reviews.
   if bot_cron_profile_flag requestReviews; then
     echo ""
     echo "# Request a review from the bot on new PRs, new commits and drafts marked ready"

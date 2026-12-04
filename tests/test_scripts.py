@@ -371,17 +371,21 @@ class TestProjectSchedules:
         for word in ("claude", "bravebot ", "review-session", "--model", "review-prs"):
             assert word not in job, word
 
-    def test_requesting_reviews_is_off_for_brave_core(self, tmp_dir):
-        """brave-core keeps its workflow until its profile asks for this, and its
-        crontab must not change in the meantime (the golden file says the same)."""
-        assert self._request_jobs(self._render(tmp_dir, "brave-core")) == []
+    def test_brave_core_requests_reviews_too(self, tmp_dir):
+        """The workflow it replaces is gone from brave-core, so the schedule is what
+        asks the reviewer. The golden file holds the exact line."""
+        (job,) = self._request_jobs(self._render(tmp_dir, "brave-core"))
+        minutes = [int(m) for m in job.split()[0].split(",")]
+        assert len(minutes) == 12
+        assert all(b - a == 5 for a, b in zip(minutes, minutes[1:]))
+        assert "./scripts/request-reviews.sh" in job
 
-    def test_brave_core_can_turn_requesting_reviews_on_in_its_profile(self, tmp_dir):
+    def test_brave_core_can_turn_requesting_reviews_off_in_its_profile(self, tmp_dir):
         bot = self._bot_dir(tmp_dir, "brave-core")
         path = os.path.join(bot, "projects", "brave-core", "profile.json")
         with open(path) as f:
             profile = json.load(f)
-        profile["requestReviews"] = True
+        profile["requestReviews"] = False
         with open(path, "w") as f:
             json.dump(profile, f)
         result = subprocess.run(
@@ -390,9 +394,11 @@ class TestProjectSchedules:
             text=True,
         )
         assert result.returncode == 0, result.stderr
-        (job,) = self._request_jobs(result.stdout)
-        assert "./scripts/request-reviews.sh" in job
-        # off bravebot's minutes, so two deployments on one machine do not poll at once
+        assert self._request_jobs(result.stdout) == []
+
+    def test_the_two_projects_request_on_different_minutes(self, tmp_dir):
+        """Two checkouts on one machine must not query GitHub on the same minute."""
+        (job,) = self._request_jobs(self._render(tmp_dir, "brave-core"))
         core = set(job.split()[0].split(","))
         (theirs,) = self._request_jobs(
             self._render(os.path.join(tmp_dir, "other"), "bravebot")

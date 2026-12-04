@@ -78,8 +78,8 @@ review-request poll) uses no model, so it costs no tokens. It requests a review 
 open PR whose author is an org member and that is not a draft, when the reviewer has
 never reviewed it, when it has new commits since the reviewer's last review, or when it
 was marked ready for review again. A draft is skipped until it is marked ready.
-bravebot sets it; brave-core leaves it off, and turning it on there is that one key plus
-`make schedules` (delete its workflow in the same change). `scripts/request-reviews.sh
+bravebot and brave-core both set it. To stop one, set the key to `false` (or remove it) and run
+`make schedules`. `scripts/request-reviews.sh
 --dry-run` says what it would request. It gives up on a PR not updated in three days and
 makes at most ten requests a run (`REQUEST_REVIEWS_MAX_AGE_DAYS`,
 `REQUEST_REVIEWS_MAX_REQUESTS`). For example:
