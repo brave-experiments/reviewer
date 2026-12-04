@@ -14,6 +14,13 @@ PATH=/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap
 # Weekends: once/day at noon
 0 12 * * 0,6 cd {BOT} && source .envrc && ./scripts/check-new-prs.sh 2>> {BOT}/logs/review-prs-cron.log && { git fetch origin && git checkout main && git reset --hard origin/main && ./scripts/sync-target-repo.sh && ./scripts/as-reviewer.sh -- ./scripts/with-lock.sh review-prs --slots 3 -- ./scripts/review-session.sh --model sonnet -- 1d open --auto --reviewer-priority ; } >> {BOT}/logs/review-prs-cron.log 2>&1
 
+# Request a review from the bot on new PRs, new commits and drafts marked ready
+# No model and no gate: one GraphQL query, and a request only for a member's PR.
+# Every 5 min, two minutes before the poll below so a request is answered on its
+# next run. Minutes are offset from bravebot's copy of this job.
+# On because projects/brave-core/profile.json sets "requestReviews": true.
+2,7,12,17,22,27,32,37,42,47,52,57 * * * * cd {BOT} && source .envrc && ./scripts/as-reviewer.sh -- ./scripts/with-lock.sh request-reviews --timeout 600 -- ./scripts/request-reviews.sh >> {BOT}/logs/request-reviews-cron.log 2>&1
+
 # Review requested from the bot, or an org member pinging it — skip unless someone asked
 # Gate check runs before git sync to avoid wasted fetches (288 runs/day, most exit early)
 # Every 5 min, on minutes no other job here uses. A review runs for far
