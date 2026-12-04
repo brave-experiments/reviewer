@@ -13,6 +13,41 @@ independent of any other agent setting.
 Only `claude` and `bravebot` are accepted; `codex` and `cursor` have no confined headless
 mode wired in here.
 
+## Models
+
+`make setup` asks which model the chosen agent runs on, after the agent, and stores it in
+that config, so two configs in one checkout (see [instances](instances.md)) can run on
+different models: say an OpenAI model for a second reviewer account and Claude for the first.
+
+| Agent | Key | What it does |
+|---|---|---|
+| `claude` | `reviewer.claudeModel` | The `--model` of every scheduled session. Unset is `sonnet`. The picker offers `sonnet`, `opus`, `haiku` or a name you type. |
+| `bravebot` | `reviewer.bravebotModel` | The `--model` bravebot is given. Unset names none, and bravebot's own `model` setting and sign-in decide. The picker offers that, an OpenAI model (`openai/<id>`), a ChatGPT sign-in model (`chatgpt/<id>`) or another `<service>/<id>` you type. |
+
+The model is the config's own, so with claude the crontab block an instance installs carries it
+(`review-session.sh --model <model>`), and the review-request poll and ping replies use it
+too; bravebot is never given that alias and gets `reviewer.bravebotModel` instead. Re-run `make schedules` after changing it. `BOT_REVIEW_MODEL` in the environment still
+overrides `reviewer.claudeModel`, and `REVIEWER_BRAVEBOT_MODEL` overrides
+`reviewer.bravebotModel`. A model name is held to letters, digits and `. _ : / @ + -`, and a
+config with anything else stops every job with an error, since the name reaches a crontab
+line.
+
+**An OpenAI model for bravebot.** Choose `openai/<id>`. With `OPENAI_API_KEY` exported, setup
+lists the chat models the key can use (embedding, speech and image models filtered out by
+name) and a number picks one; without it, type the id. bravebot sends requests to OpenAI with
+a key it finds itself, and cron has no shell environment, so store it once with
+`bravebot auth login gateway openai`. The listing says nothing about what a model can do, so
+a model picked from it may still fail; `bravebot --model openai/<id>` by hand shows whether it
+works.
+
+The model of the agent you did not choose is kept in the config, so switching `reviewer.agent`
+back finds it.
+
+```sh
+make setup INSTANCE=second     # agent: bravebot, model: 2 (OpenAI), then the id
+make schedules INSTANCE=second
+```
+
 The command line is built in one place, `scripts/lib/review-agent.sh`, and used by
 `scripts/review-session.sh` and `scripts/reply-to-pings.sh`.
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Setup script for reviewer
+# Setup script for reviewer (it also asks which model the config's agent uses)
 # Fully idempotent — safe to re-run at any time.
 # Creates config.json, .envrc, the org-members cache and the dev virtualenv, links agents/
 # into each agent tool's discovery directories, checks the reviewer's gh login, and offers to install the cron jobs.
@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BOT_DIR="$PROJECT_ROOT"
 source "$SCRIPT_DIR/lib/instances.sh"
+source "$SCRIPT_DIR/lib/models.sh"
 
 # Which config this run sets up. config.json is the default; config.<name>.json is
 # a named one, with its own reviewer account and its own state (see
@@ -139,6 +140,8 @@ if [ -n "$PREV_SOURCE" ] && [ -f "$PREV_SOURCE" ]; then
   PREV_REVIEWER_DIR=$(_prev '.reviewer.ghConfigDir')
   PREV_REVIEW_AGENT=$(_prev '.reviewer.agent')
   PREV_BRAVEBOT_BIN=$(_prev '.reviewer.bravebotBin')
+  PREV_CLAUDE_MODEL=$(_prev '.reviewer.claudeModel')
+  PREV_BRAVEBOT_MODEL=$(_prev '.reviewer.bravebotModel')
   PREV_MINUTE_OFFSET=$(_prev '.schedules.minuteOffset')
   # Seeded from another config: keep the repo answers, but never default to its
   # reviewer account (or its login directory); the second bot is a different one.
@@ -263,6 +266,23 @@ if [ -t 0 ]; then
     done
   fi
 
+  # The model is per config, so a second reviewer account can run on another model.
+  # It is the agent's own: reviewer.claudeModel for claude (the --model of every
+  # scheduled session), reviewer.bravebotModel for bravebot (--model, or none to
+  # leave it to bravebot's own settings). The other agent's choice is carried forward.
+  echo ""
+  echo "─── Model ───"
+  echo "Which model the $CFG_REVIEW_AGENT agent uses for this config's scheduled reviews, review"
+  echo "requests and ping replies. Each config has its own, so two reviewer accounts can differ."
+  echo ""
+  if [ "$CFG_REVIEW_AGENT" = "bravebot" ]; then
+    CFG_MODEL_KEY=bravebotModel
+    bot_pick_model CFG_MODEL_VALUE bravebot "${PREV_BRAVEBOT_MODEL:-}"
+  else
+    CFG_MODEL_KEY=claudeModel
+    bot_pick_model CFG_MODEL_VALUE claude "${PREV_CLAUDE_MODEL:-}"
+  fi
+
   # Values go through the environment, not argv or string interpolation, so no
   # user input can be read as JSON or as shell.
   CFG_MINUTE_OFFSET="${PREV_MINUTE_OFFSET:-0}"
@@ -293,6 +313,8 @@ if [ -t 0 ]; then
   CFG_REVIEWER_DIR="$CFG_REVIEWER_DIR" \
   CFG_REVIEW_AGENT="$CFG_REVIEW_AGENT" \
   CFG_BRAVEBOT_BIN="$CFG_BRAVEBOT_BIN" \
+  CFG_MODEL_KEY="$CFG_MODEL_KEY" \
+  CFG_MODEL_VALUE="$CFG_MODEL_VALUE" \
   CONFIG_FILE="$CONFIG_FILE" \
   BOT_ROOT="$PROJECT_ROOT" \
   python3 -c "
@@ -349,11 +371,13 @@ config = {
         'targetRepoPath': target_repo,
         'profile': os.environ['CFG_PROFILE'],
     },
-    # What the wizard does not ask about (claudeBin, bravebotModel, ...) is
-    # carried forward; a re-run to change one answer must not reset the rest.
+    # What the wizard does not ask about (claudeBin, and the model of the agent
+    # not chosen, ...) is carried forward; a re-run to change one answer must not
+    # reset the rest.
     'reviewer': {
         **{
             'claudeBin': None,
+            'claudeModel': None,
             'bravebotModel': None,
         },
         **existing_reviewer,
@@ -361,6 +385,7 @@ config = {
         'ghConfigDir': val('CFG_REVIEWER_DIR'),
         'agent': os.environ['CFG_REVIEW_AGENT'],
         'bravebotBin': val('CFG_BRAVEBOT_BIN'),
+        os.environ['CFG_MODEL_KEY']: val('CFG_MODEL_VALUE'),
     },
     'labels': existing_labels,
     'bestPractices': {
