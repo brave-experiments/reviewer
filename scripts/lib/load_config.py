@@ -351,6 +351,17 @@ def review_request_changes(profile):
     return isinstance(review, dict) and review.get("requestChanges") is True
 
 
+def review_enqueue_when_approved(profile):
+    """Whether the bot queues a PR for merge once every reviewer account approved it.
+
+    `review.enqueueWhenApproved` in profile.json. Only a JSON `true` turns it
+    on, so a project that does not ask for it never has a merge requested by
+    the bot. scripts/enqueue-approved.py decides, with no model.
+    """
+    review = profile.get("review")
+    return isinstance(review, dict) and review.get("enqueueWhenApproved") is True
+
+
 def review_link_rules(profile):
     """Whether the validator links a finding to the rule it breaks.
 

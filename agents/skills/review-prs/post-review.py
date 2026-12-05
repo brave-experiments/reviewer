@@ -33,6 +33,7 @@ from lib.load_config import (
     load_profile,
     require_config,
     resolve_docs_dir,
+    review_enqueue_when_approved,
     review_request_changes,
     review_verdict,
     state_path,
@@ -47,6 +48,8 @@ MANAGE_BP_IDS = os.path.join(_BP_BASE, "script", "manage-bp-ids.py")
 VERDICT = review_verdict(load_profile(_config, BOT_DIR))
 REQUEST_CHANGES = review_request_changes(load_profile(_config, BOT_DIR))
 CHECK_CAN_APPROVE = os.path.join(BOT_DIR, "scripts", "check-can-approve.py")
+ENQUEUE_APPROVED = os.path.join(BOT_DIR, "scripts", "enqueue-approved.py")
+ENQUEUE_WHEN_APPROVED = review_enqueue_when_approved(load_profile(_config, BOT_DIR))
 UPDATE_CACHE = os.path.join(SCRIPT_DIR, "update-cache.py")
 
 MAX_COMMENTS_PER_PR = 25
@@ -742,6 +745,27 @@ def check_can_approve(
     return rc == 0
 
 
+def enqueue_when_approved(number):
+    """Queue the PR for merge if every reviewer account has approved it.
+
+    A script decides, so no model runs and nothing here is judged by one. A
+    project whose profile does not set review.enqueueWhenApproved is left
+    alone. Never raises: a failure to queue must not undo a posted review.
+    """
+    if not ENQUEUE_WHEN_APPROVED:
+        return False
+    rc, out, err = run_cmd(["python3", ENQUEUE_APPROVED, str(number)], timeout=90)
+    try:
+        reason = json.loads(out).get("reason", "")
+    except (json.JSONDecodeError, AttributeError):
+        reason = err or out
+    if rc == 0:
+        log(f"ENQUEUE: PR #{number} - {reason}")
+    else:
+        log(f"ENQUEUE: PR #{number} - not queued: {reason}")
+    return rc == 0
+
+
 def pr_url(repo, number):
     return f"https://github.com/{repo}/pull/{number}"
 
@@ -861,6 +885,7 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
                     result["status"] = "approved"
                     result["review_url"] = approval_url
                     log(f"APPROVE: {link} - no violations, approved")
+                    enqueue_when_approved(number)
                 else:
                     result["status"] = "skipped"
                     log(f"AUTO: {link} - SKIPPED: approval submission failed")
@@ -868,6 +893,9 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
                 # Can't approve but no violations to post
                 result["status"] = "approved"  # Effectively clean
                 log(f"AUTO: {link} - no violations")
+                # This bot approved earlier, and the other may have approved
+                # since: the script checks every account.
+                enqueue_when_approved(number)
             return result
 
         if auto_mode:

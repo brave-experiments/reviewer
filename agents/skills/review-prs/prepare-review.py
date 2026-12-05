@@ -45,6 +45,7 @@ from lib.load_config import (
     require_config,
     resolve_docs_dir,
     resolve_target_repo,
+    review_enqueue_when_approved,
     review_guidance,
     review_label_prs,
     review_link_rules,
@@ -94,6 +95,8 @@ BP_LINK_BASE = f"https://github.com/{PR_REPO}/tree/{DEFAULT_BRANCH}/docs/best-pr
 require_config(_config, "project.targetRepoPath")
 TARGET_REPO_PATH = resolve_target_repo(_config, _BOT_DIR)
 UPDATE_CACHE = os.path.join(_SCRIPT_DIR, "update-cache.py")
+ENQUEUE_APPROVED = os.path.join(_BOT_DIR, "scripts", "enqueue-approved.py")
+ENQUEUE_WHEN_APPROVED = review_enqueue_when_approved(load_profile(_config, _BOT_DIR))
 REVIEW_GUIDANCE = review_guidance(load_profile(_config, _BOT_DIR))
 REVIEW_SUMMARY = review_verdict(load_profile(_config, _BOT_DIR))
 REVIEW_LINK_RULES = review_link_rules(load_profile(_config, _BOT_DIR))
@@ -1151,6 +1154,36 @@ def check_can_approve(pr_number, reviewer_username):
 # ---------------------------------------------------------------------------
 # Submit APPROVE review and update cache
 # ---------------------------------------------------------------------------
+def enqueue_when_approved(pr_number):
+    """Queue the PR for merge if every reviewer account has approved it.
+
+    scripts/enqueue-approved.py decides with no model. A project whose profile
+    does not set review.enqueueWhenApproved is left alone, and a failure to
+    queue never undoes the approval.
+    """
+    if not ENQUEUE_WHEN_APPROVED:
+        return False
+    try:
+        result = subprocess.run(
+            [sys.executable, ENQUEUE_APPROVED, str(pr_number)],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            cwd=_BOT_DIR,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"  WARNING: enqueue failed for #{pr_number}: {e}")
+        return False
+    try:
+        reason = json.loads(result.stdout).get("reason", "")
+    except (json.JSONDecodeError, AttributeError):
+        reason = result.stderr.strip() or result.stdout.strip()
+    log(
+        f"  ENQUEUE: PR #{pr_number} - {'' if result.returncode == 0 else 'not queued: '}{reason}"
+    )
+    return result.returncode == 0
+
+
 def submit_approve(pr_number, head_sha):
     """Submit APPROVE review and mark as approved in cache."""
     # Submit APPROVE
@@ -2471,6 +2504,7 @@ def process_cached_pr(pr, reviewer_username):
         approved = submit_approve(pr_number, head_sha)
         if approved:
             log(f"  Approved PR #{pr_number}")
+            enqueue_when_approved(pr_number)
         else:
             log(f"  WARNING: Failed to submit APPROVE for #{pr_number}")
 

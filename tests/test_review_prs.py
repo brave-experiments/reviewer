@@ -1049,6 +1049,39 @@ class TestVerdict:
         assert self._run(post, [])["status"] == "approved"
         assert sent == {"approve": True}
 
+    def test_an_approval_asks_the_script_to_queue_the_merge(
+        self, post, sent, monkeypatch
+    ):
+        queued = []
+        monkeypatch.setattr(post, "ENQUEUE_WHEN_APPROVED", True)
+        monkeypatch.setattr(
+            post, "run_cmd", lambda cmd, **k: queued.append(cmd) or (0, "{}", "")
+        )
+        assert self._run(post, [])["status"] == "approved"
+        assert [c[1:] for c in queued] == [[post.ENQUEUE_APPROVED, "7"]]
+
+    def test_a_project_that_did_not_ask_for_it_never_queues(
+        self, post, sent, monkeypatch
+    ):
+        monkeypatch.setattr(post, "ENQUEUE_WHEN_APPROVED", False)
+        monkeypatch.setattr(
+            post, "run_cmd", lambda *a, **k: pytest.fail("a merge was asked for")
+        )
+        assert self._run(post, [])["status"] == "approved"
+
+    def test_a_review_with_comments_never_queues(self, post, sent, monkeypatch):
+        monkeypatch.setattr(post, "ENQUEUE_WHEN_APPROVED", True)
+        monkeypatch.setattr(
+            post, "enqueue_when_approved", lambda n: pytest.fail("queued")
+        )
+        assert self._run(post, [dict(self.FINDING)])["status"] == "posted"
+
+    def test_a_failed_queue_leaves_the_approval_standing(self, post, sent, monkeypatch):
+        monkeypatch.setattr(post, "ENQUEUE_WHEN_APPROVED", True)
+        monkeypatch.setattr(post, "run_cmd", lambda *a, **k: (1, "not json", "boom"))
+        result = self._run(post, [])
+        assert result["status"] == "approved" and sent == {"approve": True}
+
     def test_a_review_with_comments_requests_changes(self, post, sent, monkeypatch):
         monkeypatch.setattr(post, "VERDICT", True)
         assert self._run(post, [dict(self.FINDING)])["status"] == "posted"

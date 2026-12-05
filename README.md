@@ -37,6 +37,7 @@ Linking is separate from which agent runs the schedule. `agents/setup.py` (run b
 - [docs/review-agents.md](docs/review-agents.md): the supported agents and how each is confined
 - [docs/pr-labels.md](docs/pr-labels.md): the labels a first review applies
 - [docs/ping-replies.md](docs/ping-replies.md): answering `@`-pings
+- [docs/enqueue-when-approved.md](docs/enqueue-when-approved.md): queueing a merge once every reviewer account approved
 - [docs/pr-descriptions.md](docs/pr-descriptions.md): what a PR body must look like
 
 Per-project rules (labels, UI paths, extra review guidance) live in `projects/<profile>/profile.json`; see `projects/README.md`.

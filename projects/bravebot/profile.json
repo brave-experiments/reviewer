@@ -5,6 +5,7 @@
     "verdict": true,
     "linkRules": true,
     "proposeBestPractices": true,
+    "enqueueWhenApproved": true,
     "labelPrs": {
       "rules": [
         {
