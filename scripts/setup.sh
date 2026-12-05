@@ -142,6 +142,10 @@ if [ -n "$PREV_SOURCE" ] && [ -f "$PREV_SOURCE" ]; then
   PREV_BRAVEBOT_BIN=$(_prev '.reviewer.bravebotBin')
   PREV_CLAUDE_MODEL=$(_prev '.reviewer.claudeModel')
   PREV_BRAVEBOT_MODEL=$(_prev '.reviewer.bravebotModel')
+  PREV_CLAUDE_DETECT_MODEL=$(_prev '.reviewer.claudeDetectModel')
+  PREV_CLAUDE_VALIDATE_MODEL=$(_prev '.reviewer.claudeValidateModel')
+  PREV_BRAVEBOT_DETECT_MODEL=$(_prev '.reviewer.bravebotDetectModel')
+  PREV_BRAVEBOT_VALIDATE_MODEL=$(_prev '.reviewer.bravebotValidateModel')
   PREV_MINUTE_OFFSET=$(_prev '.schedules.minuteOffset')
   # Seeded from another config: keep the repo answers, but never default to its
   # reviewer account (or its login directory); the second bot is a different one.
@@ -283,6 +287,30 @@ if [ -t 0 ]; then
     bot_pick_model CFG_MODEL_VALUE claude "${PREV_CLAUDE_MODEL:-}"
   fi
 
+  # The session above only runs scripts and launches the two passes of /review-prs:
+  # detect (finds candidate findings in the diff) and validate (proves each one against
+  # the source). Each pass has its own model, per config. Left unset a pass runs on the
+  # model its agent file names (sonnet for detect, opus for validate), as it always did.
+  echo ""
+  echo "─── Review passes ───"
+  echo "/review-prs runs two passes: detect finds candidate findings in a PR's diff, and"
+  echo "validate checks each one against the source and keeps what it can prove. Each can"
+  echo "run on its own model for this config."
+  echo ""
+  if [ "$CFG_REVIEW_AGENT" = "bravebot" ]; then
+    CFG_DETECT_KEY=bravebotDetectModel
+    CFG_VALIDATE_KEY=bravebotValidateModel
+    bot_pick_model CFG_DETECT_VALUE bravebot "${PREV_BRAVEBOT_DETECT_MODEL:-}" detect
+    echo ""
+    bot_pick_model CFG_VALIDATE_VALUE bravebot "${PREV_BRAVEBOT_VALIDATE_MODEL:-}" validate
+  else
+    CFG_DETECT_KEY=claudeDetectModel
+    CFG_VALIDATE_KEY=claudeValidateModel
+    bot_pick_model CFG_DETECT_VALUE claude "${PREV_CLAUDE_DETECT_MODEL:-}" detect
+    echo ""
+    bot_pick_model CFG_VALIDATE_VALUE claude "${PREV_CLAUDE_VALIDATE_MODEL:-}" validate
+  fi
+
   # Values go through the environment, not argv or string interpolation, so no
   # user input can be read as JSON or as shell.
   CFG_MINUTE_OFFSET="${PREV_MINUTE_OFFSET:-0}"
@@ -315,6 +343,10 @@ if [ -t 0 ]; then
   CFG_BRAVEBOT_BIN="$CFG_BRAVEBOT_BIN" \
   CFG_MODEL_KEY="$CFG_MODEL_KEY" \
   CFG_MODEL_VALUE="$CFG_MODEL_VALUE" \
+  CFG_DETECT_KEY="$CFG_DETECT_KEY" \
+  CFG_DETECT_VALUE="$CFG_DETECT_VALUE" \
+  CFG_VALIDATE_KEY="$CFG_VALIDATE_KEY" \
+  CFG_VALIDATE_VALUE="$CFG_VALIDATE_VALUE" \
   CONFIG_FILE="$CONFIG_FILE" \
   BOT_ROOT="$PROJECT_ROOT" \
   python3 -c "
@@ -379,6 +411,10 @@ config = {
             'claudeBin': None,
             'claudeModel': None,
             'bravebotModel': None,
+            'claudeDetectModel': None,
+            'claudeValidateModel': None,
+            'bravebotDetectModel': None,
+            'bravebotValidateModel': None,
         },
         **existing_reviewer,
         'username': os.environ['CFG_REVIEWER_USER'],
@@ -386,6 +422,8 @@ config = {
         'agent': os.environ['CFG_REVIEW_AGENT'],
         'bravebotBin': val('CFG_BRAVEBOT_BIN'),
         os.environ['CFG_MODEL_KEY']: val('CFG_MODEL_VALUE'),
+        os.environ['CFG_DETECT_KEY']: val('CFG_DETECT_VALUE'),
+        os.environ['CFG_VALIDATE_KEY']: val('CFG_VALIDATE_VALUE'),
     },
     'labels': existing_labels,
     'bestPractices': {

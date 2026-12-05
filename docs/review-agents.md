@@ -43,6 +43,36 @@ works.
 The model of the agent you did not choose is kept in the config, so switching `reviewer.agent`
 back finds it.
 
+### A model for each review pass
+
+`/review-prs` runs two passes as subagents, and `make setup` asks for the model of each, after
+the session's:
+
+| Pass | Does | Keys (claude / bravebot) | Unset means |
+|---|---|---|---|
+| detect | finds candidate findings in a PR's diff | `reviewer.claudeDetectModel` / `reviewer.bravebotDetectModel` | `sonnet`, from `agents/agents/review-prs-detect.md` |
+| validate | proves each candidate against the source | `reviewer.claudeValidateModel` / `reviewer.bravebotValidateModel` | `opus`, from `agents/agents/review-prs-validate.md` |
+
+The session model above does not reach them: it only runs scripts and launches the passes.
+The picker offers the pass's own model (the default), `sonnet`, `opus`, `haiku` or a name you
+type for claude, and the same services as for the session for bravebot.
+
+The checked-in agent files are the same for every config, so a config that sets a pass's model
+gets its own copy of that file instead: `review-session.sh` writes
+`review-prs-detect-<instance>.md` and `review-prs-validate-<instance>.md` (`default` for
+`config.json`) into the gitignored `.claude/agents` and `.bravebot/agents`, with the `name` and
+`model` lines replaced, and `prepare-review.py` puts the names in the manifest
+(`detect_agent`, `validate_agent`) for the skill to launch. A pass with no model set launches the
+shared agent, so a config that sets none runs exactly as before. `REVIEWER_DETECT_MODEL` and
+`REVIEWER_VALIDATE_MODEL` in the environment override the keys.
+
+bravebot takes the `model` line of a delegate definition as a tier word or an explicit model
+identifier, and a delegate whose model needs a sign-in the machine lacks does not run, rather
+than falling back to the session's model.
+
+The model of the agent you did not choose is kept in the config, so switching `reviewer.agent`
+back finds it.
+
 ```sh
 make setup INSTANCE=second     # agent: bravebot, model: 2 (OpenAI), then the id
 make schedules INSTANCE=second

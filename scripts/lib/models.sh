@@ -2,10 +2,14 @@
 # Model names: what one may look like, and the picker `make setup` asks with.
 #
 #   bot_model_name_ok <name>             status 0 when the name is usable
-#   bot_pick_model <var> <agent> [current]
+#   bot_pick_model <var> <agent> [current] [role]
 #                                        show the choices for the agent, read one
 #                                        and put the model in $var ('' means "the
-#                                        agent's own choice")
+#                                        agent's own choice"). role is session (the
+#                                        default), detect or validate: the model of
+#                                        one of the two review passes, where ''
+#                                        means the model its agent file names
+#                                        (sonnet for detect, opus for validate)
 #
 # A model is chosen per config (reviewer.claudeModel for the claude agent,
 # reviewer.bravebotModel for bravebot), so two reviewer accounts in one checkout
@@ -98,22 +102,41 @@ bot_ask_model_name() {
 }
 
 bot_pick_model() {
-  local var="$1" agent="$2" current="${3:-}"
-  local labels=() values=() kinds=()
+  local var="$1" agent="$2" current="${3:-}" role="${4:-session}"
+  local labels=() values=() kinds=() builtin=""
   local i n default=1 choice chosen="" known=false
+
+  case "$role" in
+    session) ;;
+    detect) builtin=sonnet ;;
+    validate) builtin=opus ;;
+    *)
+      echo "Error: no model choices for role '$role'." >&2
+      return 1
+      ;;
+  esac
 
   case "$agent" in
     claude)
-      labels=("sonnet (the default: a session only runs scripts and launches subagents)"
-              "opus" "haiku" "Another model name")
-      values=(sonnet opus haiku "")
-      kinds=(fixed fixed fixed free)
+      if [ -z "$builtin" ]; then
+        labels=("sonnet (the default: a session only runs scripts and launches subagents)"
+                "opus" "haiku" "Another model name")
+        values=(sonnet opus haiku "")
+        kinds=(fixed fixed fixed free)
+      else
+        labels=("$builtin (the $role pass's own model)"
+                "sonnet" "opus" "haiku" "Another model name")
+        values=("" sonnet opus haiku "")
+        kinds=(fixed fixed fixed fixed free)
+      fi
       ;;
     bravebot)
       labels=("bravebot's own model (none named here: its settings and sign-in decide)"
               "OpenAI, through an API key (openai/<model id>)"
               "ChatGPT sign-in (chatgpt/<model id>)"
               "Another service (<service>/<model id>)")
+      [ -n "$builtin" ] \
+        && labels[0]="the $role pass's own model ($builtin, as bravebot resolves that tier)"
       values=("" "openai/" "chatgpt/" "")
       kinds=(fixed prefix prefix free)
       ;;
@@ -141,7 +164,11 @@ bot_pick_model() {
     fi
   fi
 
-  echo "Models for the $agent agent:"
+  if [ -z "$builtin" ]; then
+    echo "Models for the $agent agent:"
+  else
+    echo "Models for the $role pass of the $agent agent:"
+  fi
   for ((i = 0; i < n; i++)); do
     echo "  $((i + 1))) ${labels[$i]}"
   done

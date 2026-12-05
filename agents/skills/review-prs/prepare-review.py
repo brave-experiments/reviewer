@@ -2765,6 +2765,12 @@ def main():
         "fetch_summary": fetch_summary,
         "progress_lines": progress_lines,
         "needs_model": any(pr_needs_model(p) for p in processed_prs),
+        # The subagent type each pass launches. review-session.sh sets them when this
+        # config names a model for a pass (a copy of the shared definition with that
+        # model); otherwise they are the shared definitions, as they always were.
+        "detect_agent": os.environ.get("REVIEWER_DETECT_AGENT") or "review-prs-detect",
+        "validate_agent": os.environ.get("REVIEWER_VALIDATE_AGENT")
+        or "review-prs-validate",
         "prs": processed_prs,
         "cached_prs": processed_cached,
         "errors": errors,

@@ -37,6 +37,51 @@ bot_link_agents() {
   return 0
 }
 
+# The two passes of /review-prs are subagents whose model is a line of their checked-in
+# definition (sonnet for detect, opus for validate), the same for every config. A config
+# that sets reviewer.<agent>DetectModel / <agent>ValidateModel gets its own copy of the
+# definition instead, named review-prs-detect-<instance> (REVIEWER_DETECT_AGENT), with the
+# model line replaced, written into the gitignored discovery directories the session starts
+# in. The checked-in files are never touched, so two configs in one checkout can run the
+# passes on different models, and a pass with no model set keeps launching the shared
+# definition, which is what every config did before.
+#
+#   bot_write_pass_agents       status 0, also when there is nothing to write
+bot_write_pass_agents() {
+  local role model agent src dir tmp
+  for role in detect validate; do
+    if [ "$role" = detect ]; then
+      model="${REVIEWER_DETECT_MODEL:-}"; agent="${REVIEWER_DETECT_AGENT:-}"
+    else
+      model="${REVIEWER_VALIDATE_MODEL:-}"; agent="${REVIEWER_VALIDATE_AGENT:-}"
+    fi
+    [ -n "$model" ] || continue
+    src="$BOT_DIR/agents/agents/review-prs-$role.md"
+    if [ ! -f "$src" ]; then
+      echo "Warning: $src is missing; the $role pass keeps its own model." >&2
+      continue
+    fi
+    for dir in "$BOT_DIR/.claude/agents" "$BOT_DIR/.bravebot/agents"; do
+      mkdir -p "$dir" || continue
+      tmp=$(mktemp "$dir/.$agent.XXXXXX") || continue
+      # Only the frontmatter is rewritten. The model name was checked by load-config.sh,
+      # so it holds no character awk or a shell would read as syntax.
+      if awk -v name="$agent" -v model="$model" '
+            /^---[ \t]*$/ { bar++ }
+            bar == 1 && /^name:/  { print "name: " name; next }
+            bar == 1 && /^model:/ { print "model: " model; next }
+            { print }
+          ' "$src" > "$tmp" && mv -f "$tmp" "$dir/$agent.md"; then
+        chmod 644 "$dir/$agent.md" 2>/dev/null || true
+      else
+        rm -f "$tmp"
+        echo "Warning: could not write $dir/$agent.md; the $role pass keeps its own model." >&2
+      fi
+    done
+  done
+  return 0
+}
+
 # Sets REVIEWER_AGENT_CMD. Returns 2 for an agent that cannot review.
 #
 # `settings` is the JSON review-session-settings.py printed. claude takes it inline;

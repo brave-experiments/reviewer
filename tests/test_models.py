@@ -8,6 +8,7 @@ crontab block each one installs says which.
 
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -15,6 +16,7 @@ import test_scripts
 from test_instances import _bash, _write_instance
 
 Schedules = test_scripts.TestProjectSchedules
+SHARED_AGENTS = os.path.join(os.path.dirname(__file__), os.pardir, "agents", "agents")
 
 
 def _models(bot, snippet, stdin="", **env):
@@ -30,11 +32,11 @@ def _models(bot, snippet, stdin="", **env):
     )
 
 
-def _pick(bot, agent, answers, current=""):
+def _pick(bot, agent, answers, current="", role=""):
     """What bot_pick_model leaves in $picked, for the typed answers (one per line)."""
     result = _models(
         bot,
-        f'bot_pick_model picked {agent} "{current}" >/dev/null && printf "%s" "$picked"',
+        f'bot_pick_model picked {agent} "{current}" {role} >/dev/null && printf "%s" "$picked"',
         stdin="".join(f"{a}\n" for a in answers),
     )
     assert result.returncode == 0, result.stderr
@@ -139,6 +141,43 @@ class TestThePicker:
         assert not os.path.exists(marker)
 
 
+class TestTheRolePicker:
+    """The detect and validate passes are asked for like the session's model, but an
+    empty answer means the pass's own model (sonnet / opus), not a default alias."""
+
+    @pytest.mark.parametrize("role", ["detect", "validate"])
+    def test_a_pass_defaults_to_its_own_model(self, bot, role):
+        assert _pick(bot, "claude", [""], role=role) == ""
+        assert _pick(bot, "bravebot", [""], role=role) == ""
+
+    def test_claude_offers_the_aliases_after_the_default(self, bot):
+        assert _pick(bot, "claude", ["2"], role="validate") == "sonnet"
+        assert _pick(bot, "claude", ["3"], role="detect") == "opus"
+        assert _pick(bot, "claude", ["4"], role="detect") == "haiku"
+        assert _pick(bot, "claude", ["5", "my-model"], role="detect") == "my-model"
+
+    def test_the_menu_names_the_pass_and_the_model_it_has_by_default(self, bot):
+        out = _models(bot, 'bot_pick_model p claude "" validate', stdin="\n").stdout
+        assert "validate pass" in out and "opus" in out
+        out = _models(bot, 'bot_pick_model p claude "" detect', stdin="\n").stdout
+        assert "detect pass" in out and "sonnet" in out
+
+    def test_a_current_pass_model_is_kept_on_enter(self, bot):
+        assert (
+            _pick(bot, "bravebot", [""], "openrouter/openai/gpt-6-astra", "validate")
+            == "openrouter/openai/gpt-6-astra"
+        )
+        assert _pick(bot, "claude", [""], "opus", "detect") == "opus"
+
+    def test_bravebot_takes_a_typed_service_model_for_a_pass(self, bot):
+        typed = "openrouter/openai/gpt-6.2-sol"
+        assert _pick(bot, "bravebot", ["4", typed], role="detect") == typed
+
+    def test_an_unknown_role_is_refused(self, bot):
+        result = _models(bot, "bot_pick_model p claude '' nonsense", stdin="\n")
+        assert result.returncode != 0
+
+
 class TestPerConfigModel:
     @staticmethod
     def _reviewer(bot, name, **keys):
@@ -181,6 +220,143 @@ class TestPerConfigModel:
         assert result.returncode != 0
         assert "ran" not in result.stdout
         assert "not a usable model name" in result.stderr
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "claudeDetectModel",
+            "claudeValidateModel",
+            "bravebotDetectModel",
+            "bravebotValidateModel",
+        ],
+    )
+    def test_a_pass_model_that_is_not_a_model_name_stops_the_job(self, bot, key):
+        self._reviewer(bot, "", agent="bravebot" if "bravebot" in key else "claude")
+        self._reviewer(bot, "", **{key: "x;rm -rf ~"})
+        result = _bash(bot, "echo ran")
+        assert result.returncode != 0
+        assert "ran" not in result.stdout
+        assert "not a usable model name" in result.stderr
+
+
+class TestPassModels:
+    """reviewer.<agent>DetectModel / ValidateModel: the model of each pass of
+    /review-prs, per config, and the subagent type that carries it."""
+
+    def _value(self, bot, var, instance="", **env):
+        return TestPerConfigModel._value(self, bot, var, instance, **env)
+
+    def test_nothing_set_launches_the_shared_agents(self, bot):
+        assert self._value(bot, "REVIEWER_DETECT_MODEL") == ""
+        assert self._value(bot, "REVIEWER_VALIDATE_MODEL") == ""
+        assert self._value(bot, "REVIEWER_DETECT_AGENT") == "review-prs-detect"
+        assert self._value(bot, "REVIEWER_VALIDATE_AGENT") == "review-prs-validate"
+
+    def test_a_pass_with_a_model_gets_its_own_agent_name(self, bot):
+        TestPerConfigModel._reviewer(bot, "", claudeValidateModel="haiku")
+        assert self._value(bot, "REVIEWER_VALIDATE_MODEL") == "haiku"
+        assert (
+            self._value(bot, "REVIEWER_VALIDATE_AGENT") == "review-prs-validate-default"
+        )
+        # The pass left unset still launches the shared agent.
+        assert self._value(bot, "REVIEWER_DETECT_AGENT") == "review-prs-detect"
+
+    def test_the_second_config_runs_sol_then_astra_and_the_first_is_unchanged(
+        self, bot
+    ):
+        sol = "openrouter/openai/gpt-6.2-sol"
+        astra = "openrouter/openai/gpt-6-astra"
+        _write_instance(bot, "second", username="second-bot")
+        TestPerConfigModel._reviewer(
+            bot,
+            "second",
+            agent="bravebot",
+            bravebotModel=sol,
+            bravebotDetectModel=sol,
+            bravebotValidateModel=astra,
+        )
+        assert self._value(bot, "REVIEWER_DETECT_MODEL", "second") == sol
+        assert self._value(bot, "REVIEWER_VALIDATE_MODEL", "second") == astra
+        assert (
+            self._value(bot, "REVIEWER_VALIDATE_AGENT", "second")
+            == "review-prs-validate-second"
+        )
+        assert self._value(bot, "REVIEWER_DETECT_MODEL") == ""
+        assert self._value(bot, "REVIEWER_VALIDATE_AGENT") == "review-prs-validate"
+
+    def test_each_agents_own_keys_are_read(self, bot):
+        TestPerConfigModel._reviewer(
+            bot, "", claudeDetectModel="haiku", bravebotDetectModel="openai/gpt-5"
+        )
+        assert self._value(bot, "REVIEWER_DETECT_MODEL") == "haiku"
+        assert self._value(bot, "REVIEWER_DETECT_MODEL", REVIEWER_AGENT="bravebot") == (
+            "openai/gpt-5"
+        )
+
+    def test_the_environment_outranks_the_config(self, bot):
+        TestPerConfigModel._reviewer(bot, "", claudeDetectModel="haiku")
+        assert (
+            self._value(bot, "REVIEWER_DETECT_MODEL", REVIEWER_DETECT_MODEL="opus")
+            == "opus"
+        )
+
+    def _write_agents(self, bot, instance=""):
+        """Copy the shared definitions in, then run bot_write_pass_agents as `instance`."""
+        dest = os.path.join(bot, "agents", "agents")
+        os.makedirs(dest, exist_ok=True)
+        for name in ("review-prs-detect", "review-prs-validate"):
+            shutil.copy(os.path.join(SHARED_AGENTS, f"{name}.md"), dest)
+        return _bash(
+            bot,
+            f'source "{bot}/scripts/lib/review-agent.sh" && bot_write_pass_agents',
+            BOT_INSTANCE=instance,
+        )
+
+    def test_the_agent_copies_carry_the_model_and_leave_the_shared_files(self, bot):
+        sol = "openrouter/openai/gpt-6.2-sol"
+        astra = "openrouter/openai/gpt-6-astra"
+        _write_instance(bot, "second", username="second-bot")
+        TestPerConfigModel._reviewer(
+            bot,
+            "second",
+            agent="bravebot",
+            bravebotDetectModel=sol,
+            bravebotValidateModel=astra,
+        )
+        result = self._write_agents(bot, "second")
+        assert result.returncode == 0, result.stderr
+        for directory in (".claude/agents", ".bravebot/agents"):
+            for role, model in (("detect", sol), ("validate", astra)):
+                with open(os.path.join(SHARED_AGENTS, f"review-prs-{role}.md")) as f:
+                    original = f.read().splitlines()
+                path = os.path.join(bot, directory, f"review-prs-{role}-second.md")
+                with open(path) as f:
+                    written = f.read().splitlines()
+                # Only the name and model lines of the frontmatter differ.
+                assert len(written) == len(original)
+                changed = [
+                    (a, b) for a, b in zip(original, written, strict=True) if a != b
+                ]
+                assert changed == [
+                    (f"name: review-prs-{role}", f"name: review-prs-{role}-second"),
+                    (
+                        f"model: {'sonnet' if role == 'detect' else 'opus'}",
+                        f"model: {model}",
+                    ),
+                ]
+        # The checked-in definitions the copies came from are untouched.
+        for role in ("detect", "validate"):
+            name = f"review-prs-{role}.md"
+            with open(os.path.join(SHARED_AGENTS, name)) as f:
+                assert (
+                    f.read() == open(os.path.join(bot, "agents", "agents", name)).read()
+                )
+
+    def test_with_no_pass_model_nothing_is_written(self, bot):
+        result = self._write_agents(bot)
+        assert result.returncode == 0, result.stderr
+        assert not os.path.exists(os.path.join(bot, ".claude", "agents"))
+        assert not os.path.exists(os.path.join(bot, ".bravebot", "agents"))
 
 
 class TestCronCarriesTheModel:
@@ -230,3 +406,17 @@ class TestSetupAsksForTheModel:
         assert "CFG_MODEL_KEY=claudeModel" in source
         # The other agent's model is carried forward, not reset.
         assert "**existing_reviewer," in source
+
+    def test_the_wizard_asks_for_each_review_pass_and_stores_it_under_the_agents_keys(
+        self,
+    ):
+        with open(self.SETUP) as f:
+            source = f.read()
+        for agent in ("bravebot", "claude"):
+            assert f'CFG_DETECT_VALUE {agent} "' in source
+            assert f'CFG_VALIDATE_VALUE {agent} "' in source
+        assert source.count(" detect\n") >= 2 and source.count(" validate\n") >= 2
+        for key in ("DetectModel", "ValidateModel"):
+            assert f"bravebot{key}" in source and f"claude{key}" in source
+        assert "os.environ['CFG_DETECT_KEY']: val('CFG_DETECT_VALUE')" in source
+        assert "os.environ['CFG_VALIDATE_KEY']: val('CFG_VALIDATE_VALUE')" in source

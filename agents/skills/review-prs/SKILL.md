@@ -74,6 +74,8 @@ Parse the stdout JSON to get `work_dir`.
 
 Read the manifest file at `{work_dir}/manifest.json`. It contains:
 
+- **`needs_model`**: whether any PR needs a model at all
+- **`detect_agent`**, **`validate_agent`**: the `subagent_type` to launch for each pass. A config that sets a model for a pass (`make setup` asks) has its own copy of the definition, named for it; otherwise these are `review-prs-detect` and `review-prs-validate`. A manifest without them (an older `prepare-review.py`) means those two names
 - **`auto_mode`**: whether to post without approval
 - **`reviewer_username`**: the reviewer's GitHub username
 - **`pr_repo`**: the target PR repository
@@ -103,13 +105,13 @@ If no PRs to review (empty `prs` array), skip to Step 6.
 
 A worktree is a full checkout of the target repo, so a run needs tens of gigabytes. They are created under `/var/tmp/review-prs` — override with `REVIEW_PRS_WORK_DIR`, pointing it at a filesystem with room rather than a tmpfs. In `auto` mode a PR whose worktree could not be created is dropped from the run with a `worktree` entry in `errors`, because reviewing it would read the default branch while judging a diff from the PR head. Report those PRs as skipped.
 
-For every PR in `prs`, for every entry in that PR's `subagent_prompts`, launch a subagent with `subagent_type: "review-prs-detect"` and this prompt:
+For every PR in `prs`, for every entry in that PR's `subagent_prompts`, launch a subagent with `subagent_type` set to the manifest's `detect_agent` (`review-prs-detect` unless the config names its own model for the pass) and this prompt:
 
 ```
 Read your instructions from: {prompt_file}
 ```
 
-If the `review-prs-detect` agent type is not available, use `subagent_type: "general-purpose"` with `model: "sonnet"` and the same prompt.
+If the `detect_agent` type is not available, use `subagent_type: "general-purpose"` with `model: "sonnet"` and the same prompt.
 
 Every prompt file fits in one Read call. When a check's diff does not fit alongside its rules, `prepare-review.py` writes the diff into page files that each fit one read, lists them in the prompt (and in the entry's `read_files`), and gives each subagent at most four pages, splitting a larger diff into entries with `part` and `total_parts`. Each part is a separate entry, launched like any other. The subagent reads the pages itself; do not read them for it.
 
@@ -135,13 +137,13 @@ Its stdout is a JSON object whose `validators` array has one entry per PR with c
 
 ### Step 5: Launch the validate subagents
 
-For every entry in `validators`, launch a subagent with `subagent_type: "review-prs-validate"` and this prompt:
+For every entry in `validators`, launch a subagent with `subagent_type` set to the manifest's `validate_agent` (`review-prs-validate` unless the config names its own model for the pass) and this prompt:
 
 ```
 Read your instructions from: {prompt_file}
 ```
 
-If the `review-prs-validate` agent type is not available, use `subagent_type: "general-purpose"` with `model: "opus"` and the same prompt.
+If the `validate_agent` type is not available, use `subagent_type: "general-purpose"` with `model: "opus"` and the same prompt.
 
 Launch them all in a single message and wait for all of them to return. If `validators` is empty, skip to Step 6.
 
