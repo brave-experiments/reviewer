@@ -27,7 +27,7 @@ The `review-prs` skill (`agents/skills/review-prs/`) is a file-based pipeline th
 
 Other agents (codex, cursor) have no confined headless mode wired in. [docs/review-agents.md](docs/review-agents.md) says how each is confined and where bravebot differs from claude.
 
-`make setup` also asks which model the agent runs on (`reviewer.claudeModel` or `reviewer.bravebotModel`), per config: a second reviewer account can use an OpenAI model while the first stays on Claude. See [Models](docs/review-agents.md#models).
+`make setup` also asks which model the agent runs on (`reviewer.claudeModel` or `reviewer.bravebotModel`), per config: a second reviewer account can use an OpenAI model while the first stays on Claude. It then asks which model the detect pass and the validate pass run on (`reviewer.<agent>DetectModel`, `reviewer.<agent>ValidateModel`; left unset they stay `sonnet` and `opus`). See [Models](docs/review-agents.md#models).
 
 Linking is separate from which agent runs the schedule. `agents/setup.py` (run by `make setup` and `make link-agents`) links the checked-in `agents/` into every tool's discovery paths: Claude Code `.claude/`, Codex `.agents/skills` + `.codex/agents` (generated TOML), Cursor `.cursor/`, bravebot `.bravebot/`. The links are gitignored. `reviewer.agent` still accepts only `claude` and `bravebot` for the scheduled sessions (`scripts/lib/review-agent.sh` refuses anything else). The sessions run the skill's scripts through the `.claude/skills/review-prs/` link, so it must exist on the machine that runs them.
 

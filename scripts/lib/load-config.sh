@@ -14,6 +14,12 @@
 #   (reviewer.bravebotModel), BOT_REVIEW_MODEL (BOT_REVIEW_MODEL in the environment,
 #   else reviewer.claudeModel, else sonnet), BOT_AGENT_TOOLS, BOT_BP_DOCS_DIR,
 #   BOT_TARGET_REPO_DIR (absolute; prefer over the raw BOT_TARGET_REPO_PATH)
+#   REVIEWER_DETECT_MODEL, REVIEWER_VALIDATE_MODEL (the model of the detect and of the
+#   validate pass of /review-prs: the environment, else the running agent's
+#   <agent>DetectModel / <agent>ValidateModel; empty means the agent file's own, sonnet
+#   and opus) and REVIEWER_DETECT_AGENT, REVIEWER_VALIDATE_AGENT (the subagent type
+#   each pass launches: review-prs-detect / review-prs-validate, or that config's own
+#   copy with the model set, written by bot_write_pass_agents in review-agent.sh)
 #   BOT_INSTANCE (named config in force, empty for config.json) and BOT_STATE_DIR
 #   (where that config keeps its cache, locks and attempt counts)
 #
@@ -186,9 +192,32 @@ fi
 # A model name is written into crontab lines and command lines, so one that is not
 # shaped like a model name stops the job rather than reach a shell.
 REVIEWER_BRAVEBOT_MODEL_CONFIGURED=$(bot_config '.reviewer.bravebotModel')
-for _model in "$BOT_REVIEW_MODEL" "$REVIEWER_BRAVEBOT_MODEL_CONFIGURED" "${REVIEWER_BRAVEBOT_MODEL:-}"; do
+
+# The model of each pass of /review-prs, for the agent in force: the environment, else
+# that agent's own key (a config can hold both agents' models, so switching reviewer.agent
+# finds them), else none, which leaves the pass on the model its agent file names. The
+# subagent type each pass launches is the shared one, or this config's copy of it when a
+# model is set (the shared files are checked in, and a second config must not change them).
+_pass_prefix=claude
+[ "$REVIEWER_AGENT" = bravebot ] && _pass_prefix=bravebot
+if [ -z "${REVIEWER_DETECT_MODEL:-}" ]; then
+  REVIEWER_DETECT_MODEL=$(bot_config ".reviewer.${_pass_prefix}DetectModel")
+fi
+if [ -z "${REVIEWER_VALIDATE_MODEL:-}" ]; then
+  REVIEWER_VALIDATE_MODEL=$(bot_config ".reviewer.${_pass_prefix}ValidateModel")
+fi
+unset _pass_prefix
+REVIEWER_DETECT_MODEL="${REVIEWER_DETECT_MODEL:-}"
+REVIEWER_VALIDATE_MODEL="${REVIEWER_VALIDATE_MODEL:-}"
+REVIEWER_DETECT_AGENT=review-prs-detect
+REVIEWER_VALIDATE_AGENT=review-prs-validate
+[ -n "$REVIEWER_DETECT_MODEL" ] && REVIEWER_DETECT_AGENT="review-prs-detect-${BOT_INSTANCE:-default}"
+[ -n "$REVIEWER_VALIDATE_MODEL" ] && REVIEWER_VALIDATE_AGENT="review-prs-validate-${BOT_INSTANCE:-default}"
+
+for _model in "$BOT_REVIEW_MODEL" "$REVIEWER_BRAVEBOT_MODEL_CONFIGURED" "${REVIEWER_BRAVEBOT_MODEL:-}" \
+    "$REVIEWER_DETECT_MODEL" "$REVIEWER_VALIDATE_MODEL"; do
   if [ -n "$_model" ] && ! bot_model_name_ok "$_model"; then
-    echo "Error: '$_model' is not a usable model name (letters, digits and . _ : / @ + - only); see reviewer.claudeModel and reviewer.bravebotModel in $BOT_CONFIG_FILE." >&2
+    echo "Error: '$_model' is not a usable model name (letters, digits and . _ : / @ + - only); see the reviewer.*Model keys in $BOT_CONFIG_FILE." >&2
     return 1 2>/dev/null || exit 1
   fi
 done
@@ -220,4 +249,5 @@ export REVIEWER_USERNAME REVIEWER_GH_CONFIG_DIR
 export REVIEWER_CLAUDE_BIN REVIEWER_AGENT REVIEWER_CLAUDE_MODEL
 export REVIEWER_BRAVEBOT_MODEL REVIEWER_BRAVEBOT_BIN
 export BOT_AGENT_TOOLS BOT_REVIEW_MODEL
+export REVIEWER_DETECT_MODEL REVIEWER_VALIDATE_MODEL REVIEWER_DETECT_AGENT REVIEWER_VALIDATE_AGENT
 export BOT_BP_DOCS_DIR BOT_BP_DOCS_DIR_ABS
