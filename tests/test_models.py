@@ -334,9 +334,8 @@ class TestPassModels:
                     written = f.read().splitlines()
                 # Only the name and model lines of the frontmatter differ.
                 assert len(written) == len(original)
-                changed = [
-                    (a, b) for a, b in zip(original, written, strict=True) if a != b
-                ]
+                # (zip's strict= needs Python 3.10; the length is asserted above.)
+                changed = [(a, b) for a, b in zip(original, written) if a != b]
                 assert changed == [
                     (f"name: review-prs-{role}", f"name: review-prs-{role}-second"),
                     (
