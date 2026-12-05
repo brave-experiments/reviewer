@@ -68,6 +68,12 @@ minutes moved by its `schedules.minuteOffset`. This applies to every profile. A 
 override it with `"schedules": {"requestReviews": true | false}`, which outranks both the
 profile's `requestReviews` and the several-config default; only a JSON boolean counts.
 
+The request job waits for a PR to go quiet: it only asks for a review once the PR's last
+update (a push, a comment, a label) is at least 6 hours old, so a branch still being pushed to
+is not reviewed on every push. The setting is shared by every config; to change it, set
+`REQUEST_REVIEWS_COOLDOWN_HOURS` before `source .envrc` in the cron line, or pass
+`--cooldown-hours`. `0` turns it off. A person clicking "Request review" is not held back.
+
 ## One shared checkout, worktrees only
 
 Instances may share `project.targetRepoPath`. That is safe because a named instance only
