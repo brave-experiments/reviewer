@@ -12,7 +12,7 @@ schedule_review() {
   echo ""
   echo "# Review PRs — skip if no recent open PRs"
   echo "# Gate check runs before git sync to avoid wasted fetches"
-  echo "# Three slots, the same count the review-request poll below asks for: a"
+  echo "# Same slot count as the review-request poll below: a"
   echo "# sweep asking for one would take slot 1 only, and exit doing nothing"
   echo "# every time a poll happened to be holding it. The minute is :30, off"
   echo "# every minute the poll uses and off brave-core's."
@@ -39,10 +39,10 @@ schedule_review() {
   echo "# A human clicking Request review on a bravebot PR gets an answer within"
   echo "# five minutes, without waiting for the next sweep above."
   echo "# Every 5 min, and runs overlap — a review is much longer than the gap —"
-  echo "# bounded by three review-prs slots, with a lock per PR inside the job."
+  echo "# bounded by the shared review-prs slots, with a lock per PR inside the job."
   echo "# Minutes are offset from brave-core's copy of this job, which can be"
   echo "# deployed on the same machine."
   bot_cron_job "3,8,13,18,23,28,33,38,43,48,53,58 * * * *" "./scripts/check-review-requests.sh" \
-    "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "./scripts/with-lock.sh review-prs --slots 3 --timeout 14400 -- ./scripts/review-requested.sh")" \
+    "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review_requested)")" \
     "review-requested-cron.log"
 }

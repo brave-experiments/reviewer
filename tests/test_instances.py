@@ -235,6 +235,46 @@ class TestInstanceCron:
         )
         assert times(default_block) == times(named_block)
 
+    @pytest.mark.parametrize(
+        "profile", ["brave-core", "bravebot", "default", "brave-dev-loop"]
+    )
+    def test_review_slots_are_per_instance_and_shared_by_review_jobs(
+        self, tmp_dir, profile
+    ):
+        bot = TestProjectSchedules._bot_dir(tmp_dir, profile)
+        _write_instance(bot, "second", schedules={"reviewSlots": 10})
+        result = subprocess.run(
+            [os.path.join(bot, "scripts", "sync-schedules.sh"), "--print"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        first, second = result.stdout.split(f"# === reviewer ({profile}@second:")
+        with_poll = profile in ("brave-core", "bravebot")
+        for block, slots in ((first, "3" if with_poll else None), (second, "10")):
+            jobs = [
+                line
+                for line in block.splitlines()
+                if "with-lock.sh review-prs " in line
+            ]
+            assert jobs
+            assert any("review-session.sh" in line for line in jobs)
+            assert any("review-requested.sh" in line for line in jobs) == with_poll
+            for job in jobs:
+                if slots:
+                    assert f"--slots {slots} " in job
+                else:
+                    assert "--slots" not in job
+            (request,) = TestProjectSchedules._request_jobs(block)
+            assert "--slots" not in request
+
+    @pytest.mark.parametrize("value", [0, 101, 1.5, True, "10", "10; echo bad"])
+    def test_invalid_review_slots_are_not_installed(self, tmp_dir, value):
+        self._with_second(tmp_dir, schedules={"reviewSlots": value})
+        err, after = self._run(tmp_dir, None, "--instance", "second", returncode=1)
+        assert "schedules.reviewSlots must be an integer" in err
+        assert after is None
+
     def test_view_schedules_shows_every_config(self, tmp_dir):
         bot = self._with_second(tmp_dir)
         out = subprocess.run(

@@ -52,6 +52,8 @@ make link-agents # only the agent links: agents/ into .claude/, .agents/, .brave
 
 Two or more reviewer accounts (or projects) can share one checkout: `make setup INSTANCE=name` writes `config.<name>.json` with its own cache, locks and schedule, and `make schedules` installs a block for each. See [docs/instances.md](docs/instances.md).
 
+Set `schedules.reviewSlots` in an instance’s config to limit its concurrent review jobs (an integer from 1 to 100). The sweep and the review-request poll, if present, share that limit; the job that asks for reviews is separate. If the setting is absent or `null`, Bravebot and Brave Core keep three slots, and the default and Brave Dev Loop profiles keep one. After changing it, run `make schedules INSTANCE=name` (use `INSTANCE=default` for `config.json`).
+
 Prerequisites: `gh`, `jq`, `python3`, `git`, and either `claude` or `bravebot`. You also need a local clone of the repository whose PRs are reviewed (`project.targetRepoPath`); its `docs/best-practices/` are the rules PRs are checked against.
 
 `config.json` is gitignored; `config.example.json` shows every key. The reviewer is a separate GitHub account (`reviewer.username`) whose `gh` login lives in its own config directory, so it never touches yours. The account needs write access to the reviewed repository for its approvals to count.

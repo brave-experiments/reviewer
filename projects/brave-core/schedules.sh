@@ -14,7 +14,8 @@ schedule_review() {
   echo ""
   echo "# Review PRs — skip if no recent open PRs"
   echo "# Gate check runs before git sync to avoid wasted fetches"
-  echo "# Three slots, the same count the review-request poll below asks for: a"
+  local slots_label="${BOT_REVIEW_SLOTS:-Three}"
+  echo "# $slots_label slots, the same count the review-request poll below asks for: a"
   echo "# sweep asking for one would take slot 1 only, and exit doing nothing"
   echo "# every time a poll happened to be holding it."
   echo "# Weekdays: 2x/day"
@@ -45,9 +46,9 @@ schedule_review() {
   echo "# Gate check runs before git sync to avoid wasted fetches (288 runs/day, most exit early)"
   echo "# Every 5 min, on minutes no other job here uses. A review runs for far"
   echo "# longer than the gap between polls, so runs overlap rather than waiting:"
-  echo "# three review-prs slots, shared with the sweep above, and a lock per PR"
+  echo "# ${BOT_REVIEW_SLOTS:-three} review-prs slots, shared with the sweep above, and a lock per PR"
   echo "# inside the job so two runs never review the same one."
   bot_cron_job "4,9,14,19,24,29,34,39,44,49,54,59 * * * *" "./scripts/check-review-requests.sh" \
-    "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "./scripts/with-lock.sh review-prs --slots 3 --timeout 14400 -- ./scripts/review-requested.sh")" \
+    "./scripts/sync-target-repo.sh && $(bot_cron_as_reviewer "$(bot_cron_review_requested)")" \
     "review-requested-cron.log"
 }

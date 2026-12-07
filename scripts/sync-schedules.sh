@@ -144,6 +144,17 @@ fi
 BOT_MINUTE_OFFSET=$(bot_config '.schedules.minuteOffset')
 export BOT_MINUTE_OFFSET="${BOT_MINUTE_OFFSET:-0}"
 
+# An empty override preserves the profile's existing slot count. Validate the
+# JSON value before interpolating it into the installed cron commands.
+if ! BOT_REVIEW_SLOTS=$(jq -r '
+  .schedules.reviewSlots
+  | if . == null then empty
+    elif type == "number" and . == floor and . >= 1 and . <= 100 then .
+    else error("schedules.reviewSlots must be an integer from 1 to 100") end
+' "$BOT_CONFIG_FILE"); then
+  exit 1
+fi
+
 # The marker carries the project name, the instance when there is one, and the
 # group, so several deployments can share one crontab: installing one block
 # leaves every other block alone. cron-blocks.sh owns the spelling.
