@@ -33,6 +33,7 @@ def _load(name, filename):
 _post = _load("post_review", "post-review.py")
 _prep = _load("prepare_review", "prepare-review.py")
 # scripts/ is on sys.path once the two modules above have loaded.
+import incremental_scope
 import lib.rule_index as rule_index_lib
 
 # Twice the posting cap, so the cap still has a choice after the validator drops some.
@@ -101,6 +102,12 @@ def rule_text(rule_link, bp_dir):
 
 def select(pr, violations, existing_comments, bp_dir, reviewer_username=None):
     """The candidates post-review.py would still post, capped at CANDIDATE_LIMIT."""
+    if "incremental_ranges" in pr:
+        violations = [
+            v
+            for v in violations
+            if incremental_scope.contains(pr["incremental_ranges"], v)
+        ]
     violations = sorted(
         violations,
         key=lambda v: _post.SEVERITY_ORDER.get(v.get("severity", "low"), 2),
@@ -201,6 +208,12 @@ def write_validator(pr, candidates, reviewer_username, bp_dir, threads=()):
         "prior_comments": prior,
         "reviewer_username": reviewer_username,
         "guidance": _prep.REVIEW_GUIDANCE,
+        "rereview_note": (
+            "Only new findings are limited to the tip-to-tip diff. Check all earlier "
+            "review comments against the current source, wherever they are."
+            if "incremental_ranges" in pr
+            else None
+        ),
         "link_rules": _prep.REVIEW_LINK_RULES,
         "propose": _prep.REVIEW_PROPOSE_PRACTICES,
     }

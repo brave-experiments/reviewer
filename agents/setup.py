@@ -19,7 +19,8 @@ per entry, so a skill is written once and every tool sees it:
     .claude/commands/<name>    ->  agents/commands/<name>
     .claude/agents/<name>.md   ->  agents/agents/<name>.md
     .cursor/agents/<name>.md   ->  agents/agents/<name>.md
-    .bravebot/agents/<name>.md ->  agents/agents/<name>.md
+    .bravebot/agents/<name>.md ->  agents/agents/bravebot/<name>.md (if present),
+                                    otherwise agents/agents/<name>.md
     .claude/CLAUDE.md          ->  agents/AGENTS.md
     AGENTS.md                  ->  agents/AGENTS.md
     .claude/settings.json      ->  agents/settings.json
@@ -74,8 +75,8 @@ _IS_WINDOWS = os.name == "nt"
 # One source directory fans out to one link per child, rather than linking the directory
 # itself, so a discovery dir can also hold entries this repo does not own.
 #
-# Codex reads skills only. Cursor and bravebot also read subagents, and bravebot ignores the
-# frontmatter keys it has no use for, so one checked-in `agents/` serves both. Cursor dropped
+# Cursor and bravebot also read Markdown subagents. A native bravebot override below
+# agents/agents/bravebot/ supplies its required kind and native tool allowlist. Cursor dropped
 # slash commands in favour of skills, so `commands/` links into `.claude/` alone.
 #
 # Cursor reads `.agents/skills` and `.claude/agents` as compatibility paths, so its own
@@ -272,6 +273,8 @@ def _log(msg, *args):
 
 def _is_entry(path: Path, kind: str) -> bool:
     markers = _MARKERS.get(kind)
+    if kind == "agents" and path.name == "bravebot" and path.is_dir():
+        return False
     if markers is None:
         return path.is_dir() or path.suffix == ".md"
     return any((path / marker).exists() for marker in markers)
@@ -293,7 +296,12 @@ def planned_links() -> list[tuple[Path, Path]]:
             if entry.name.startswith(".") or not _is_entry(entry, kind):
                 continue
             for dest in dests:
-                links.append((entry, _ROOT / dest / entry.name))
+                src = entry
+                if dest == ".bravebot/agents":
+                    native = src_dir / "bravebot" / entry.name
+                    if native.is_file():
+                        src = native
+                links.append((src, _ROOT / dest / entry.name))
 
     for name, dests in _FILES:
         src = _SRC / name

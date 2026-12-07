@@ -527,6 +527,9 @@ def post_batch_review(repo, pr_number, violations, head_sha, event="COMMENT"):
         if corrected_line is None:
             log(f"DROPPED: {v['file']}:{v['line']} — file not in diff")
             continue
+        if v.get("exact_anchor") and corrected_line != v["line"]:
+            log(f"DROPPED: {v['file']}:{v['line']} — incremental anchor left the diff")
+            continue
         v["line"] = corrected_line
         corrected_violations.append(v)
 
@@ -545,12 +548,9 @@ def post_batch_review(repo, pr_number, violations, head_sha, event="COMMENT"):
             }
         )
 
-    payload = json.dumps(
-        {
-            "event": event,
-            "comments": comments,
-        }
-    )
+    payload = {"event": event, "comments": comments}
+    if any(v.get("exact_anchor") for v in violations):
+        payload["commit_id"] = head_sha
 
     def submit(payload):
         return run_cmd(
@@ -567,12 +567,12 @@ def post_batch_review(repo, pr_number, violations, head_sha, event="COMMENT"):
             timeout=60,
         )
 
-    rc, out, err = submit(payload)
+    rc, out, err = submit(json.dumps(payload))
     if rc != 0 and event == "REQUEST_CHANGES":
         # Never add a body to get a request for changes through: a review is
         # its inline comments only. Post them as a plain review instead.
         log(f"WARNING: request for changes refused on PR #{pr_number}: {err}")
-        rc, out, err = submit(json.dumps({"event": "COMMENT", "comments": comments}))
+        rc, out, err = submit(json.dumps(dict(payload, event="COMMENT")))
 
     if rc == 0:
         try:

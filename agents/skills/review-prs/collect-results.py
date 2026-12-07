@@ -21,7 +21,9 @@ import sys
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BOT_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
 
+sys.path.insert(0, SCRIPT_DIR)
 sys.path.insert(0, os.path.join(BOT_DIR, "scripts"))
+import incremental_scope
 from lib import pr_labels
 from lib.load_config import (
     get_config,
@@ -131,6 +133,12 @@ def collect_violations(pr, bp_dir=None):
     except (OSError, json.JSONDecodeError) as e:
         return [], [], f"the validator wrote no results ({e})"
     violations = require_proof(settle_rule_links(data.get("violations", []), bp_dir))
+    if "incremental_ranges" in pr:
+        violations = [
+            dict(v, exact_anchor=True)
+            for v in violations
+            if incremental_scope.contains(pr["incremental_ranges"], v)
+        ]
     return violations, data.get("validation_log", []), None
 
 

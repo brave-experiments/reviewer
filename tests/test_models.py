@@ -10,13 +10,14 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import test_scripts
 from test_instances import _bash, _write_instance
 
 Schedules = test_scripts.TestProjectSchedules
-SHARED_AGENTS = os.path.join(os.path.dirname(__file__), os.pardir, "agents", "agents")
+AGENTS = Path(__file__).resolve().parents[1] / "agents"
 
 
 def _models(bot, snippet, stdin="", **env):
@@ -301,61 +302,67 @@ class TestPassModels:
         )
 
     def _write_agents(self, bot, instance=""):
-        """Copy the shared definitions in, then run bot_write_pass_agents as `instance`."""
-        dest = os.path.join(bot, "agents", "agents")
-        os.makedirs(dest, exist_ok=True)
-        for name in ("review-prs-detect", "review-prs-validate"):
-            shutil.copy(os.path.join(SHARED_AGENTS, f"{name}.md"), dest)
+        dest = Path(bot) / "agents"
+        shutil.copytree(AGENTS / "agents", dest / "agents", dirs_exist_ok=True)
+        shutil.copy(AGENTS / "setup.py", dest)
         return _bash(
             bot,
-            f'source "{bot}/scripts/lib/review-agent.sh" && bot_write_pass_agents',
+            f'source "{bot}/scripts/lib/review-agent.sh" && bot_link_agents && bot_write_pass_agents',
             BOT_INSTANCE=instance,
         )
 
-    def test_the_agent_copies_carry_the_model_and_leave_the_shared_files(self, bot):
+    @pytest.mark.parametrize("instance", ["", "second"])
+    def test_the_agent_copies_carry_the_model_and_leave_the_shared_files(
+        self, bot, instance
+    ):
         sol = "openrouter/openai/gpt-6.2-sol"
         astra = "openrouter/openai/gpt-6-astra"
-        _write_instance(bot, "second", username="second-bot")
+        if instance:
+            _write_instance(bot, instance, username="second-bot")
         TestPerConfigModel._reviewer(
             bot,
-            "second",
+            instance,
             agent="bravebot",
             bravebotDetectModel=sol,
             bravebotValidateModel=astra,
         )
-        result = self._write_agents(bot, "second")
+        result = self._write_agents(bot, instance)
         assert result.returncode == 0, result.stderr
-        for directory in (".claude/agents", ".bravebot/agents"):
+        for runtime in ("claude", "bravebot"):
+            discovery = Path(bot) / f".{runtime}" / "agents"
             for role, model in (("detect", sol), ("validate", astra)):
-                with open(os.path.join(SHARED_AGENTS, f"review-prs-{role}.md")) as f:
-                    original = f.read().splitlines()
-                path = os.path.join(bot, directory, f"review-prs-{role}-second.md")
-                with open(path) as f:
-                    written = f.read().splitlines()
-                # Only the name and model lines of the frontmatter differ.
-                assert len(written) == len(original)
-                # (zip's strict= needs Python 3.10; the length is asserted above.)
-                changed = [(a, b) for a, b in zip(original, written) if a != b]
-                assert changed == [
-                    (f"name: review-prs-{role}", f"name: review-prs-{role}-second"),
-                    (
-                        f"model: {'sonnet' if role == 'detect' else 'opus'}",
-                        f"model: {model}",
-                    ),
-                ]
-        # The checked-in definitions the copies came from are untouched.
-        for role in ("detect", "validate"):
-            name = f"review-prs-{role}.md"
-            with open(os.path.join(SHARED_AGENTS, name)) as f:
-                assert (
-                    f.read() == open(os.path.join(bot, "agents", "agents", name)).read()
-                )
+                name = f"review-prs-{role}"
+                named = f"{name}-{instance or 'default'}"
+                shared = (discovery / f"{name}.md").read_text()
+                written = (discovery / f"{named}.md").read_text()
+                tier = "sonnet" if role == "detect" else "opus"
+                assert f"\nname: {name}\n" in shared and f"\nmodel: {tier}\n" in shared
+                assert written == shared.replace(
+                    f"name: {name}\n", f"name: {named}\n"
+                ).replace(f"model: {tier}\n", f"model: {model}\n")
+                if runtime == "bravebot":
+                    assert "\nkind: worker\n" in shared
+                    tools = (
+                        "read_file, search, list_files, "
+                        + ("run, " if role == "validate" else "")
+                        + "write_file"
+                    )
+                else:
+                    assert shared == (AGENTS / "agents" / f"{name}.md").read_text()
+                    tools = (
+                        "Read, Grep, Glob, "
+                        + ("Bash, " if role == "validate" else "")
+                        + "Write"
+                    )
+                assert f"\ntools: {tools}\n" in shared
 
-    def test_with_no_pass_model_nothing_is_written(self, bot):
+    def test_with_no_pass_model_only_the_shared_agents_are_installed(self, bot):
         result = self._write_agents(bot)
         assert result.returncode == 0, result.stderr
-        assert not os.path.exists(os.path.join(bot, ".claude", "agents"))
-        assert not os.path.exists(os.path.join(bot, ".bravebot", "agents"))
+        for runtime in ("claude", "bravebot"):
+            assert {
+                p.name for p in (Path(bot) / f".{runtime}" / "agents").iterdir()
+            } == {"review-prs-detect.md", "review-prs-validate.md"}
 
 
 class TestCronCarriesTheModel:

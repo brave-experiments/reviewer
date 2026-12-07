@@ -57,7 +57,10 @@ The session model above does not reach them: it only runs scripts and launches t
 The picker offers the pass's own model (the default), `sonnet`, `opus`, `haiku` or a name you
 type for claude, and the same services as for the session for bravebot.
 
-The checked-in agent files are the same for every config, so a config that sets a pass's model
+Shared definitions are linked by `agents/setup.py`: Claude uses `agents/agents/*.md`, and
+bravebot uses `agents/agents/bravebot/*.md` for these passes. The latter use native tool
+names (`read_file`, `search`, `list_files`, `write_file`, plus `run` for validate).
+A config that sets a pass's model
 gets its own copy of that file instead: `review-session.sh` writes
 `review-prs-detect-<instance>.md` and `review-prs-validate-<instance>.md` (`default` for
 `config.json`) into the gitignored `.claude/agents` and `.bravebot/agents`, with the `name` and
@@ -66,9 +69,13 @@ gets its own copy of that file instead: `review-session.sh` writes
 shared agent, so a config that sets none runs exactly as before. `REVIEWER_DETECT_MODEL` and
 `REVIEWER_VALIDATE_MODEL` in the environment override the keys.
 
-bravebot takes the `model` line of a delegate definition as a tier word or an explicit model
-identifier, and a delegate whose model needs a sign-in the machine lacks does not run, rather
-than falling back to the session's model.
+On Claude the manifest name is the `Agent` tool's `subagent_type`. On bravebot it is the
+`kind` argument of `spawn_agent`, e.g. `spawn_agent(kind="review-prs-validate-second", …)`.
+The definition's `kind: worker` is its capability ceiling, **not** the name to spawn.
+Detect may read, search, list and write files; validate can also run permitted commands.
+The delegate's `model` is a tier word or an explicit identifier. If the named pass is
+unavailable or cannot start (for example, its model needs a missing sign-in), report the
+pass name and failure; do not retry as a generic worker or use the session model.
 
 The model of the agent you did not choose is kept in the config, so switching `reviewer.agent`
 back finds it.

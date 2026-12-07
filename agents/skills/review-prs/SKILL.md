@@ -11,7 +11,7 @@ Scan recent open PRs in the configured PR repository for violations of documente
 
 - **Interactive mode** (default): drafts comments and asks for user approval before posting.
 - **Auto mode** (`auto` argument): posts all violations automatically without approval. Designed for cron/headless use.
-- **`full`**: review every file in each PR. Without it, a PR the bot reviewed before is reviewed only in the files whose changes differ since then. A PR where none differ (a rebase, a merge of the base branch) is not reviewed again. When the bot is a requested reviewer on it, an unchanged patch is never a reason to approve: the request is answered without a model only for a patch the bot itself approved. That means the per-file hashes (of each file's diff against the merge base, ignoring blob ids and hunk offsets) equal the ones recorded when the bot's approval was posted (`_approved_files` in the cache), the bot's own latest review on the PR, read from GitHub, is that approval, and no bot comment is open. `prepare-review.py` then writes no prompts and sets `needs_model: false` in the manifest; `review-session.sh` starts no agent and runs `select-candidates.py` and `collect-results.py`, which approve again. Any other case, including a failed lookup, is read whole by the detectors as usual. A PR with no stored hashes is reviewed whole.
+- **`full`**: review every file in each PR. Without it, a follow-up uses this reviewer's cached head and per-file patch hashes. On a descendant push, when the tip-to-tip edits can be matched to added lines in the current PR, only those edits are eligible for **new** findings. Earlier open threads are still checked against the current source. When Git cannot establish that scope (for example, after a force-push or a deletion with no right-hand line), preparation falls back to a broader review rather than treating the PR as clean. A PR where none differ (a rebase, a merge of the base branch) is not reviewed again. When the bot is a requested reviewer on it, an unchanged patch is never a reason to approve: the request is answered without a model only for a patch the bot itself approved. That means the per-file hashes (of each file's diff against the merge base, ignoring blob ids and hunk offsets) equal the ones recorded when the bot's approval was posted (`_approved_files` in the cache), the bot's own latest review on the PR, read from GitHub, is that approval, and no bot comment is open. `prepare-review.py` then writes no prompts and sets `needs_model: false` in the manifest; `review-session.sh` starts no agent and runs `select-candidates.py` and `collect-results.py`, which approve again. Any other case, including a failed lookup, is read whole by the detectors as usual. A PR with no stored hashes is reviewed whole.
 
 **IMPORTANT:** This skill only reviews PRs against existing best practices. It must NEVER create, modify, or add new best practice rules or documentation during a review run. A profile with `review.proposeBestPractices` lets a review *describe* a rule the project lacks, which `collect-results.py` files as an issue (below); the docs are never touched.
 
@@ -75,7 +75,7 @@ Parse the stdout JSON to get `work_dir`.
 Read the manifest file at `{work_dir}/manifest.json`. It contains:
 
 - **`needs_model`**: whether any PR needs a model at all
-- **`detect_agent`**, **`validate_agent`**: the `subagent_type` to launch for each pass. A config that sets a model for a pass (`make setup` asks) has its own copy of the definition, named for it; otherwise these are `review-prs-detect` and `review-prs-validate`. A manifest without them (an older `prepare-review.py`) means those two names
+- **`detect_agent`**, **`validate_agent`**: the exact delegate name to launch for each pass (`kind` on Bravebot, `subagent_type` on Claude). A config that sets a model for a pass (`make setup` asks) has its own copy of the definition, named for it; otherwise these are `review-prs-detect` and `review-prs-validate`. A manifest without them (an older `prepare-review.py`) means those two names
 - **`auto_mode`**: whether to post without approval
 - **`reviewer_username`**: the reviewer's GitHub username
 - **`pr_repo`**: the target PR repository
@@ -105,17 +105,17 @@ If no PRs to review (empty `prs` array), skip to Step 6.
 
 A worktree is a full checkout of the target repo, so a run needs tens of gigabytes. They are created under `/var/tmp/review-prs` — override with `REVIEW_PRS_WORK_DIR`, pointing it at a filesystem with room rather than a tmpfs. In `auto` mode a PR whose worktree could not be created is dropped from the run with a `worktree` entry in `errors`, because reviewing it would read the default branch while judging a diff from the PR head. Report those PRs as skipped.
 
-For every PR in `prs`, for every entry in that PR's `subagent_prompts`, launch a subagent with `subagent_type` set to the manifest's `detect_agent` (`review-prs-detect` unless the config names its own model for the pass) and this prompt:
+For every PR in `prs`, for every entry in that PR's `subagent_prompts`, on Bravebot call `spawn_agent(kind=detect_agent, task=prompt)` with `kind` set to the **value** of the manifest's `detect_agent`. On Claude launch `Agent` with `subagent_type` set to that same value. Use this prompt:
 
 ```
 Read your instructions from: {prompt_file}
 ```
 
-If the `detect_agent` type is not available, use `subagent_type: "general-purpose"` with `model: "sonnet"` and the same prompt.
+If that delegate is unavailable or cannot start, report the exact name and failure and stop. Do not substitute a generic `worker`, a different delegate or model, or perform the pass in the main session.
 
 Every prompt file fits in one Read call. When a check's diff does not fit alongside its rules, `prepare-review.py` writes the diff into page files that each fit one read, lists them in the prompt (and in the entry's `read_files`), and gives each subagent at most four pages, splitting a larger diff into entries with `part` and `total_parts`. Each part is a separate entry, launched like any other. The subagent reads the pages itself; do not read them for it.
 
-A PR's `summary_prompt`, when it is not `null`, gets a subagent in the same way, with the same `subagent_type`. It is not one of the detect prompts: `select-candidates.py` never reads it, and a PR whose summary subagent failed is still reviewed, with no description section.
+A PR's `summary_prompt`, when it is not `null`, gets a subagent in the same way, with the same detect delegate. It is not one of the detect prompts: `select-candidates.py` never reads it, and a PR whose summary subagent failed is still reviewed, with no description section.
 
 A PR's `label_prompt`, when it is not `null`, gets a subagent in the same way too. `select-candidates.py` never reads it either. A PR whose label subagent wrote nothing usable is reviewed as usual and gets no labels, and the next review of it asks again.
 
@@ -137,13 +137,13 @@ Its stdout is a JSON object whose `validators` array has one entry per PR with c
 
 ### Step 5: Launch the validate subagents
 
-For every entry in `validators`, launch a subagent with `subagent_type` set to the manifest's `validate_agent` (`review-prs-validate` unless the config names its own model for the pass) and this prompt:
+For every entry in `validators`, on Bravebot call `spawn_agent(kind=validate_agent, task=prompt)` with `kind` set to the **value** of the manifest's `validate_agent`. On Claude launch `Agent` with `subagent_type` set to that same value. Use this prompt:
 
 ```
 Read your instructions from: {prompt_file}
 ```
 
-If the `validate_agent` type is not available, use `subagent_type: "general-purpose"` with `model: "opus"` and the same prompt.
+If that delegate is unavailable or cannot start, report the exact name and failure and stop; never substitute a generic worker or another model.
 
 Launch them all in a single message and wait for all of them to return. If `validators` is empty, skip to Step 6.
 
