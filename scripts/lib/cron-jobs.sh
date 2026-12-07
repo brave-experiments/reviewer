@@ -79,9 +79,15 @@ bot_cron_job() {
 # for three happens to hold that slot. Pass '' for one instance when a model
 # follows. `model` is passed as `--model`.
 bot_cron_review() {
-  local slots="${3:-}" model="${4:-}"
+  local slots="${BOT_REVIEW_SLOTS:-${3:-}}" model="${4:-}"
   printf "./scripts/with-lock.sh %s%s -- ./scripts/review-session.sh%s -- %s" \
     "$1" "${slots:+ --slots $slots}" "${model:+ --model $model}" "$2"
+}
+
+# Polls share the sweep's review-prs lock pool.
+bot_cron_review_requested() {
+  printf './scripts/with-lock.sh review-prs --slots %s --timeout 14400 -- ./scripts/review-requested.sh' \
+    "${BOT_REVIEW_SLOTS:-3}"
 }
 
 # Does this project's profile turn on a flag? Reads a top-level boolean from

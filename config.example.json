@@ -29,6 +29,7 @@
   },
   "schedules": {
     "syncRepo": false,
-    "syncRepoPath": null
+    "syncRepoPath": null,
+    "reviewSlots": null
   }
 }
