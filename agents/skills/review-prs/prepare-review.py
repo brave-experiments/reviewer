@@ -38,6 +38,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 
 import importlib.util
 
+import incremental_scope
 from lib import pr_labels
 from lib.load_config import (
     load_config,
@@ -483,7 +484,9 @@ def parse_diff_line_ranges(diff_text):
     ranges = {}
     current_file = None
     for line in diff_text.split("\n"):
-        if line.startswith("+++ b/"):
+        if line.startswith("diff --git "):
+            current_file = None
+        elif current_file is None and line.startswith("+++ b/"):
             current_file = line[6:]
             if current_file not in ranges:
                 ranges[current_file] = []
@@ -846,9 +849,10 @@ def _gh_api(endpoint):
         return None
 
 
-def fetch_prior_comments(pr_number, org_members, include_author=None):
-    """Reimplement filter-pr-reviews.sh: fetch PR data, reviews, review
-    comments, issue comments. Filter by org membership. Return markdown."""
+def fetch_prior_comments(
+    pr_number, org_members, reviewer_username, include_author=None
+):
+    """Render review history from members and the authenticated reviewer itself."""
 
     repo = PR_REPO
     repo_owner, repo_name = repo.split("/", 1)
@@ -882,26 +886,28 @@ def fetch_prior_comments(pr_number, org_members, include_author=None):
     # Find latest reviewer activity from org members
     latest_reviewer_ts = ""
 
-    def _is_org(username):
-        return username in org_members
+    def history_role(username):
+        if reviewer_username and username.lower() == reviewer_username.lower():
+            return "this reviewer"
+        return "Brave org member" if username in org_members else None
 
     for review in reviews:
         user = (review.get("user") or {}).get("login", "")
-        if _is_org(user):
+        if history_role(user):
             ts = review.get("submitted_at", "")
             if ts > latest_reviewer_ts:
                 latest_reviewer_ts = ts
 
     for comment in review_comments:
         user = (comment.get("user") or {}).get("login", "")
-        if _is_org(user):
+        if history_role(user):
             ts = comment.get("created_at", "")
             if ts > latest_reviewer_ts:
                 latest_reviewer_ts = ts
 
     for comment in issue_comments:
         user = (comment.get("user") or {}).get("login", "")
-        if _is_org(user):
+        if history_role(user):
             ts = comment.get("created_at", "")
             if ts > latest_reviewer_ts:
                 latest_reviewer_ts = ts
@@ -918,7 +924,7 @@ def fetch_prior_comments(pr_number, org_members, include_author=None):
     lines = []
     lines.append(f"# PR #{pr_number}: {pr_title}")
     lines.append("")
-    author_status = "(Brave org member)" if _is_org(pr_author) else "(EXTERNAL)"
+    author_status = "(Brave org member)" if pr_author in org_members else "(EXTERNAL)"
     lines.append(f"**Author:** @{pr_author} {author_status}")
     lines.append(f"**State:** {pr_state}")
     lines.append(f"**Merged:** {pr_merged}")
@@ -953,8 +959,8 @@ def fetch_prior_comments(pr_number, org_members, include_author=None):
             state = review.get("state", "")
             submitted = review.get("submitted_at", "")
             body = review.get("body") or ""
-            if _is_org(user):
-                lines.append(f"### @{user} (Brave org member) - {state} - {submitted}")
+            if role := history_role(user):
+                lines.append(f"### @{user} ({role}) - {state} - {submitted}")
                 lines.append("")
                 if body:
                     lines.append(body)
@@ -977,8 +983,8 @@ def fetch_prior_comments(pr_number, org_members, include_author=None):
             path = comment.get("path", "")
             created = comment.get("created_at", "")
             body = comment.get("body") or ""
-            if _is_org(user):
-                lines.append(f"### @{user} (Brave org member) - {created}")
+            if role := history_role(user):
+                lines.append(f"### @{user} ({role}) - {created}")
                 lines.append(f"**File:** {path}")
                 lines.append("")
                 lines.append(body)
@@ -1001,8 +1007,8 @@ def fetch_prior_comments(pr_number, org_members, include_author=None):
             user = (comment.get("user") or {}).get("login", "")
             created = comment.get("created_at", "")
             body = comment.get("body") or ""
-            if _is_org(user):
-                lines.append(f"### @{user} (Brave org member) - {created}")
+            if role := history_role(user):
+                lines.append(f"### @{user} ({role}) - {created}")
                 lines.append("")
                 lines.append(body)
                 lines.append("")
@@ -2017,6 +2023,7 @@ def process_pr(
     prior_hashes=None,
     approved_hashes=None,
     label_cfg=None,
+    prior_head=None,
 ):
     """Write the detect prompts for one PR. Returns (manifest entry, error).
 
@@ -2047,7 +2054,8 @@ def process_pr(
         json.dump(hashes, f, indent=2, sort_keys=True)
     # After hashing, so the hashes recorded for earlier reviews still match.
     # Everything below, the prompts, diff.patch and the label diff, reads these.
-    sections = {path: redact_digests(s) for path, s in sections.items()}
+    raw_sections = sections
+    sections = {path: redact_digests(s) for path, s in raw_sections.items()}
 
     if prior_hashes:
         changed = [p for p in sections if prior_hashes.get(p) != hashes[p]]
@@ -2067,6 +2075,10 @@ def process_pr(
         if answered is None:
             prior_hashes = None
             changed = list(sections)
+    if prior_hashes and prior_hashes.keys() - hashes.keys():
+        # A file left the PR. Its missing section is not an unchanged patch.
+        prior_hashes = None
+        changed = list(sections)
     if prior_hashes and not changed and not rerequested:
         log(f"  PR #{pr_number}: no file changed since the last review")
         return {
@@ -2119,13 +2131,10 @@ def process_pr(
         )
         log(f"  PR #{pr_number}: re-review of {len(changed)} of {len(sections)} files")
 
-    omitted = {p: omitted_reason(p, sections[p]) for p in changed}
-    file_flags = classify_files(changed)
-
     try:
         include_author = author if is_external else None
         prior_comments, has_bot_comments = fetch_prior_comments(
-            pr_number, org_members, include_author=include_author
+            pr_number, org_members, reviewer_username, include_author=include_author
         )
     except Exception as e:
         prior_comments = None
@@ -2141,14 +2150,6 @@ def process_pr(
     thread_resolution, open_threads_file, open_threads_failed = bot_thread_state(
         pr_number, reviewer_username, pr_work_dir
     )
-
-    try:
-        applicable_docs = docs_for_flags(
-            discover_best_practices(file_flags), file_flags, changed
-        )
-    except Exception as e:
-        applicable_docs = []
-        log(f"  WARNING: discover best practices failed for #{pr_number}: {e}")
 
     # At the PR head, so the validator's line numbers agree with the diff.
     worktree_path = fetch_and_create_worktree(
@@ -2182,9 +2183,45 @@ def process_pr(
             f"falling back to {TARGET_REPO_PATH}"
         )
 
+    review_sections = sections
+    incremental_ranges = None
+    if prior_hashes and prior_head:
+        delta = worktree_path and incremental_scope.scoped_sections(
+            worktree_path,
+            prior_head,
+            head_sha,
+            raw_sections,
+            changed,
+            split_diff,
+            prior_hashes=prior_hashes,
+            section_hash=section_hash,
+        )
+        if delta:
+            review_sections = {p: redact_digests(s) for p, s in delta.items()}
+            incremental_ranges = parse_diff_line_ranges(join_sections(delta.values()))
+            rereview_note = (
+                "The diff below compares the previously reviewed tip to the current "
+                "tip. Report new findings only on the shown changed lines."
+            )
+        else:
+            log(f"  PR #{pr_number}: tip scope could not be proved; reviewing full PR")
+            changed = list(sections)
+            rereview_note = None
+
+    omitted = {p: omitted_reason(p, sections[p]) for p in changed}
+    file_flags = classify_files(changed)
+    try:
+        applicable_docs = docs_for_flags(
+            discover_best_practices(file_flags), file_flags, changed
+        )
+    except Exception as e:
+        applicable_docs = []
+        log(f"  WARNING: discover best practices failed for #{pr_number}: {e}")
+
+    review_diff = join_sections(review_sections[p] for p in changed)
     diff_file = os.path.join(pr_work_dir, "diff.patch")
     with open(diff_file, "w") as f:
-        f.write(join_sections(sections[p] for p in changed))
+        f.write(review_diff)
     prior_comments_file = os.path.join(pr_work_dir, "prior_comments.md")
     with open(prior_comments_file, "w") as f:
         f.write(prior_comments or "")
@@ -2228,12 +2265,16 @@ def process_pr(
         single read, else pages of diff in files, PAGES_PER_PART per prompt.
 
         `build(ctx, diff_text, stubs, ranges, results_file, chunk_id)`."""
-        diff_text, stubs, ranges = _scoped_diff(paths, sections, omit)
+        diff_text, stubs, ranges = _scoped_diff(paths, review_sections, omit)
         if _fits_one_read(build(ctx, diff_text, stubs, ranges, "", base_id)):
             groups = [None]
         else:
             pages = _parts(
-                paths, sections, omit, MAX_PROMPT_CHARS - 2_000, MAX_PROMPT_LINES - 50
+                paths,
+                review_sections,
+                omit,
+                MAX_PROMPT_CHARS - 2_000,
+                MAX_PROMPT_LINES - 50,
             )
             groups = [
                 pages[i : i + PAGES_PER_PART]
@@ -2421,12 +2462,15 @@ def process_pr(
         "rereview": bool(prior_hashes),
     }
 
+    if incremental_ranges is not None:
+        pr_result["incremental_ranges"] = incremental_ranges
+
     total_prompt_chars = sum(
         sp["cost_estimate"]["prompt_chars"] for sp in subagent_prompts
     )
     log(
         f"  COST PR #{pr_number}: {len(changed)} of {len(sections)} files, "
-        f"diff={len(join_sections(sections[p] for p in changed)):,} chars, "
+        f"diff={len(review_diff):,} chars, "
         f"prior_comments={len(prior_comments or ''):,} chars, "
         f"{len(subagent_prompts)} detect prompts, "
         f"total_prompt={total_prompt_chars:,} chars "
@@ -2695,6 +2739,7 @@ def main():
                     prior_hashes_for(pr, prior_files),
                     approved_files.get(str(pr["number"])),
                     label_cfg=label_cfgs.get(pr["number"]),
+                    prior_head=None if full else cache.get(str(pr["number"])),
                 ): pr
                 for pr in prs_to_process
             }

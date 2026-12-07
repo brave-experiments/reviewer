@@ -62,6 +62,26 @@ def diff_of(*sections):
     return "\n".join(sections) + "\n"
 
 
+def test_named_reviewer_sees_its_own_feedback_without_trusting_nonmembers(
+    prep, monkeypatch
+):
+    monkeypatch.setattr(prep, "_gh_api", lambda _: {"user": {"login": "member"}})
+
+    def comments(endpoint):
+        return [
+            {"user": {"login": user}, "body": f"{endpoint}: {text}"}
+            for user, text in [("BOT-2", "own finding"), ("bot-22", "outsider text")]
+        ]
+
+    monkeypatch.setattr(prep, "_gh_api_paginated", comments)
+    members = {"member"}
+    history, _ = prep.fetch_prior_comments(42, members, "bot-2")
+    assert history.count("own finding") == 3  # review, inline and discussion
+    assert "@BOT-2 (this reviewer)" in history
+    assert "outsider text" not in history
+    assert members == {"member"}
+
+
 class TestFetchExistingComments:
     """A comment body holding "] [" must not break the page parse."""
 
@@ -862,6 +882,126 @@ class TestProcessPr:
             prompt = f.read()
         assert "+let y = 2" in prompt and "+int x;" not in prompt
         assert "the other 2 were reviewed already" in prompt
+
+    @pytest.mark.parametrize(
+        "case", ["descendant", "rebased", "wrong-baseline", "missing-tip", "deletion"]
+    )
+    def test_tip_scope_through_validation(
+        self, case, prep, sel, collect, stubbed, tmp_path, monkeypatch
+    ):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True)
+
+        git("init", "-q")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.com")
+        path = repo / "sample.cc"
+        lines = [f"line {i}\n" for i in range(1, 61)]
+
+        def commit():
+            path.write_text("".join(lines))
+            git("add", ".")
+            git("-c", "commit.gpgsign=false", "commit", "-qm", "test")
+            return git("rev-parse", "HEAD").strip()
+
+        base = commit()
+        lines[4] = "already reviewed\n"
+        lines[49] = "old value\n"
+        rewritten = case in {"rebased", "wrong-baseline"}
+        if rewritten:
+            lines[52:54] = ["adjacent PR line\n", "will be removed\n"]
+        prior = commit()
+        prior_sections = prep.split_diff(git("diff", base, prior))
+        prior_hashes = {p: prep.section_hash(s) for p, s in prior_sections.items()}
+        if rewritten:
+            git("checkout", "--detach", "-q", base)
+            del lines[53]
+        if case == "wrong-baseline":
+            prior_hashes["sample.cc"] = "not the patch the reviewer read"
+        if case == "deletion":
+            del lines[49]
+        else:
+            lines[49] = "new value\n"
+        head = commit()
+        stubbed["text"] = git("diff", base, head)
+        monkeypatch.setattr(prep, "fetch_and_create_worktree", lambda *a: str(repo))
+        thread = dict(self.THREAD, path="sample.cc", line=5)
+        monkeypatch.setattr(prep, "fetch_open_bot_threads", lambda *a: [thread])
+        monkeypatch.setattr(prep, "REVIEW_SUMMARY", True)
+        entry, error = prep.process_pr(
+            dict(PR, headRefOid=head),
+            "bot",
+            set(),
+            str(tmp_path),
+            True,
+            prior_hashes,
+            prior_head="0" * 40 if case == "missing-tip" else prior,
+        )
+        assert error is None and entry["subagent_prompts"]
+        patch = open(entry["diff_file"]).read()
+        if case not in {"descendant", "rebased"}:
+            assert "incremental_ranges" not in entry
+            assert patch == stubbed["text"]
+            return
+
+        expected = [(50, 50), (53, 53)] if rewritten else [(50, 50)]
+        assert entry["incremental_ranges"] == {"sample.cc": expected}
+        assert "-old value\n+new value" in patch and "already reviewed" not in patch
+        for prompt in entry["subagent_prompts"]:
+            text = open(prompt["prompt_file"]).read()
+            assert "-old value\n+new value" in text and "already reviewed" not in text
+        assert (
+            "+already reviewed" in open(entry["summary_prompt"]["prompt_file"]).read()
+        )
+        assert json.load(open(entry["file_hashes_file"])) == {
+            p: prep.section_hash(s) for p, s in prep.split_diff(stubbed["text"]).items()
+        }
+
+        findings = [
+            dict(file="sample.cc", line=n, severity="high", proof="x" * 250)
+            for n in (5, 49, 50)
+        ]
+        candidates = sel.select(entry, findings, [], "")
+        assert [v["line"] for v in candidates] == [50]
+        validation = sel.write_validator(
+            entry, candidates, "bot", "", sel.load_open_threads(entry)
+        )
+        prompt = open(validation["prompt_file"]).read()
+        assert "-old value\n+new value" in prompt and "+already reviewed" not in prompt
+        assert "Earlier review comments" in prompt
+        with open(validation["results_file"], "w") as f:
+            json.dump(
+                {"violations": findings, "threads": [{"id": "t1", "addressed": True}]},
+                f,
+            )
+        entry["validation"] = validation
+        (result,) = collect.build_post_review_input({"prs": [entry]})["pr_results"]
+        assert [v["line"] for v in result["violations"]] == [50]
+        assert result["open_threads"][0]["addressed"] is True
+
+    def test_posting_never_relocates_an_incremental_finding(self, post, monkeypatch):
+        sent = []
+        monkeypatch.setattr(
+            post, "correct_line_for_diff", lambda repo, n, path, line: 50
+        )
+        monkeypatch.setattr(
+            post,
+            "run_cmd",
+            lambda args, input_data, **kw: (
+                sent.append(json.loads(input_data)) or (0, "{}", "")
+            ),
+        )
+        findings = [
+            dict(file="file.cc", line=i, draft_comment=str(i), exact_anchor=True)
+            for i in (5, 50)
+        ]
+        assert post.post_batch_review("o/r", 42, findings, "abc")[1] == 1
+        (payload,) = sent
+        assert payload["commit_id"] == "abc"
+        assert [(c["line"], c["body"]) for c in payload["comments"]] == [(50, "50")]
 
     def test_guidance_adds_a_project_prompt_and_only_then(
         self, prep, stubbed, tmp_dir, monkeypatch

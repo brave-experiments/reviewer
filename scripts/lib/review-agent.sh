@@ -56,12 +56,15 @@ bot_write_pass_agents() {
       model="${REVIEWER_VALIDATE_MODEL:-}"; agent="${REVIEWER_VALIDATE_AGENT:-}"
     fi
     [ -n "$model" ] || continue
-    src="$BOT_DIR/agents/agents/review-prs-$role.md"
-    if [ ! -f "$src" ]; then
-      echo "Warning: $src is missing; the $role pass keeps its own model." >&2
-      continue
-    fi
     for dir in "$BOT_DIR/.claude/agents" "$BOT_DIR/.bravebot/agents"; do
+      src="$BOT_DIR/agents/agents/review-prs-$role.md"
+      if [ "$dir" = "$BOT_DIR/.bravebot/agents" ]; then
+        src="$BOT_DIR/agents/agents/bravebot/review-prs-$role.md"
+      fi
+      if [ ! -f "$src" ]; then
+        echo "Warning: missing $src; cannot install $dir/$agent.md." >&2
+        continue
+      fi
       mkdir -p "$dir" || continue
       tmp=$(mktemp "$dir/.$agent.XXXXXX") || continue
       # Only the frontmatter is rewritten. The model name was checked by load-config.sh,
@@ -75,7 +78,7 @@ bot_write_pass_agents() {
         chmod 644 "$dir/$agent.md" 2>/dev/null || true
       else
         rm -f "$tmp"
-        echo "Warning: could not write $dir/$agent.md; the $role pass keeps its own model." >&2
+        echo "Warning: could not install the configured $role pass at $dir/$agent.md." >&2
       fi
     done
   done
