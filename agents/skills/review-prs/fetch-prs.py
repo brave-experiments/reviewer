@@ -52,6 +52,8 @@ SKIP_PREFIXES = ["CI run for", "Backport", "Update l10n"]
 SKIP_CONTAINS = ["uplift to", "Just to test CI"]
 # Pattern for version branches like "1.90.x"
 VERSION_BRANCH_RE = r"^\d+\.\d+\.x$"
+# The sweep waits this long after a PR's last update before reviewing it.
+DEFAULT_QUIET_HOURS = 6
 
 
 def is_uplift(pr):
@@ -241,6 +243,17 @@ def should_skip_title(title):
     return False
 
 
+def quiet_hours_from_env():
+    """Hours a PR must have gone without an update before the sweep reviews it:
+    REVIEW_SWEEP_QUIET_HOURS, default 6, 0 turns it off. An unreadable value is
+    the default, not a crash that skips the sweep."""
+    try:
+        hours = float(os.environ.get("REVIEW_SWEEP_QUIET_HOURS", DEFAULT_QUIET_HOURS))
+    except ValueError:
+        return DEFAULT_QUIET_HOURS
+    return max(hours, 0)
+
+
 def get_cutoff(mode, days, cache):
     """Determine the cutoff time for filtering PRs.
 
@@ -263,8 +276,18 @@ def get_cutoff(mode, days, cache):
     return window
 
 
-def filter_prs(prs, mode, days, cache, org_members, reviewer_priority=None):
+def filter_prs(
+    prs, mode, days, cache, org_members, reviewer_priority=None, quiet_hours=0
+):
+    """Split `prs` into those to review and those only worth a thread check.
+
+    `quiet_hours` is for the sweep: a PR updated more recently than that is left
+    for a later sweep, so a branch still being pushed to is not reviewed on every
+    push. A PR the reviewer was asked for is not held back, and neither is a
+    single PR named by number, which is how the review-request poll runs.
+    """
     cutoff = get_cutoff(mode, days, cache)
+    quiet_since = datetime.now(timezone.utc) - timedelta(hours=quiet_hours)
     approved = set(cache.get("_approved", []))
 
     to_review = []
@@ -314,6 +337,14 @@ def filter_prs(prs, mode, days, cache, org_members, reviewer_priority=None):
                 ):
                     skipped_filtered += 1
                     continue
+
+        if quiet_hours and mode == "days":
+            updated = datetime.fromisoformat(pr["updatedAt"].replace("Z", "+00:00"))
+            if updated > quiet_since and not (
+                reviewer_priority and is_requested_reviewer(pr, reviewer_priority)
+            ):
+                skipped_filtered += 1
+                continue
 
         # Bot previously approved this PR. The approval holds only for the
         # commit it was given on: once the head moves, it is stale and is

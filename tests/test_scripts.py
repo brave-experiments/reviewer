@@ -228,6 +228,44 @@ class TestAsReviewer:
         assert result.stdout == ""
         assert "someone-else" in result.stderr
 
+    def _flaky_gh(self, bindir, fail_times, counter):
+        """Make `gh api user` answer nothing the first `fail_times` times."""
+        stub = os.path.join(bindir, "gh")
+        with open(stub) as f:
+            body = f.read()
+        body = body.replace(
+            '  "api user"*) echo',
+            '  "api user"*) n=$(cat "' + counter + '" 2>/dev/null || echo 0); '
+            'echo $((n + 1)) > "' + counter + '"; '
+            f'[ "$n" -lt {fail_times} ] && exit 1; echo',
+        )
+        with open(stub, "w") as f:
+            f.write(body)
+
+    def test_a_login_lookup_that_fails_once_is_tried_again(self, tmp_dir, monkeypatch):
+        """GitHub answering nothing for a moment must not skip the run: the cron
+        job read that as 'logged in as nobody' and stayed down for hours."""
+        monkeypatch.setenv("AS_REVIEWER_RETRY_DELAY", "0")
+        bot, bindir, cfg_dir = self._bot(tmp_dir, "rev", actual="rev")
+        self._flaky_gh(bindir, 2, os.path.join(tmp_dir, "count"))
+        result = self._run(bot, bindir)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"token-of-rev|{cfg_dir}"
+
+    def test_a_login_lookup_that_never_answers_is_not_called_a_wrong_account(
+        self, tmp_dir, monkeypatch
+    ):
+        monkeypatch.setenv("AS_REVIEWER_RETRY_DELAY", "0")
+        bot, bindir, _ = self._bot(tmp_dir, "rev", actual="rev")
+        self._flaky_gh(bindir, 99, os.path.join(tmp_dir, "count"))
+        result = self._run(bot, bindir)
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert "did not say who" in result.stderr
+        assert "nobody" not in result.stderr
+        with open(os.path.join(tmp_dir, "count")) as f:
+            assert f.read().strip() == "3"
+
     def test_the_reviewer_and_its_login_directory_come_from_config(self, tmp_dir):
         bot, _, cfg_dir = self._bot(tmp_dir, "rev")
         result = subprocess.run(

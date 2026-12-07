@@ -2596,6 +2596,7 @@ def main():
             cache,
             org_members,
             reviewer_priority=reviewer_username if reviewer_priority else None,
+            quiet_hours=_fp_mod.quiet_hours_from_env(),
         )
 
         # Sort by reviewer priority

@@ -1892,6 +1892,68 @@ class TestSweepCutoff:
         assert got[0] == []
         assert "41074" in cache["_approved"]
 
+    def _fresh_pr(self, minutes, number=7, requested=False):
+        pr = {
+            "number": number,
+            "title": "t",
+            "headRefOid": "abc",
+            "baseRefName": "main",
+            "author": {"login": "member"},
+            "updatedAt": self._ago(minutes=minutes).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if requested:
+            pr["reviewRequests"] = [{"login": "the-bot"}]
+        return pr
+
+    def test_the_sweep_leaves_a_pr_updated_inside_the_quiet_time_for_later(self, fetch):
+        got = fetch.filter_prs(
+            [self._fresh_pr(60)], "days", 1, {}, {"member"}, quiet_hours=6
+        )
+        assert got[0] == []
+
+    def test_the_sweep_reviews_a_pr_once_it_has_been_quiet_long_enough(self, fetch):
+        got = fetch.filter_prs(
+            [self._fresh_pr(7 * 60)], "days", 1, {}, {"member"}, quiet_hours=6
+        )
+        assert [p["number"] for p in got[0]] == [7]
+
+    def test_the_quiet_time_does_not_hold_back_a_pr_the_bot_was_asked_to_review(
+        self, fetch
+    ):
+        got = fetch.filter_prs(
+            [self._fresh_pr(5, requested=True)],
+            "days",
+            1,
+            {},
+            {"member"},
+            reviewer_priority="the-bot",
+            quiet_hours=6,
+        )
+        assert [p["number"] for p in got[0]] == [7]
+
+    def test_a_pr_named_by_number_is_never_held_back(self, fetch):
+        """The every-five-minutes review-request poll reviews one PR by number."""
+        prs = [self._fresh_pr(1)]
+        # filter_prs is not used for a single PR; the quiet time applies to days only.
+        got = fetch.filter_prs(prs, "single", 1, {}, {"member"}, quiet_hours=6)
+        assert [p["number"] for p in got[0]] == [7]
+
+    def test_the_quiet_time_is_off_when_not_asked_for(self, fetch):
+        got = fetch.filter_prs([self._fresh_pr(1)], "days", 1, {}, {"member"})
+        assert [p["number"] for p in got[0]] == [7]
+
+    def test_the_quiet_time_defaults_to_six_hours_and_can_be_changed(
+        self, fetch, monkeypatch
+    ):
+        monkeypatch.delenv("REVIEW_SWEEP_QUIET_HOURS", raising=False)
+        assert fetch.quiet_hours_from_env() == 6
+        monkeypatch.setenv("REVIEW_SWEEP_QUIET_HOURS", "0")
+        assert fetch.quiet_hours_from_env() == 0
+        monkeypatch.setenv("REVIEW_SWEEP_QUIET_HOURS", "2.5")
+        assert fetch.quiet_hours_from_env() == 2.5
+        monkeypatch.setenv("REVIEW_SWEEP_QUIET_HOURS", "soon")
+        assert fetch.quiet_hours_from_env() == 6
+
 
 class TestEarlierComments:
     """The bot's own unresolved comments. A re-review that finds nothing new
