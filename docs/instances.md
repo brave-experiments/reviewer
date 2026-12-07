@@ -70,12 +70,12 @@ override it with `"schedules": {"requestReviews": true | false}`, which outranks
 profile's `requestReviews` and the several-config default; only a JSON boolean counts.
 
 The request job asks for a review as soon as a PR is new or has commits since the last
-review. It can be told to wait for a PR to go quiet: set `REQUEST_REVIEWS_COOLDOWN_HOURS`
-before `source .envrc` in the cron line, or pass `--cooldown-hours N`, and it only asks once
-the PR's last update (a push, a comment, a label) is at least N hours old. The default is `0`,
-off: any comment or label restarts that wait, so a default of several hours left new PRs
-without a request and kept review-fix pushes from being picked up. The setting is shared by
-every config. A person clicking "Request review" is never held back.
+review, with no wait, and the poll that answers a review request is not held back either.
+Only the review sweep waits: it leaves a PR alone until its last update (a push, a comment,
+a label) is at least 6 hours old, so a branch still being pushed to is not reviewed on every
+push. A PR the reviewer was asked for is reviewed at once. Set `REVIEW_SWEEP_QUIET_HOURS`
+before `source .envrc` in the sweep's cron line to change it; `0` turns it off. The setting
+is shared by every config.
 
 ## One shared checkout, worktrees only
 

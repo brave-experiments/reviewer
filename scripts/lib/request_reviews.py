@@ -26,13 +26,6 @@ review, so the queue is GitHub's, not a file here: a PR that was answered stays
 quiet until it changes again. The requests this makes are what
 lib/review-requests.sh turns into reviews.
 
---cooldown-hours (default 0, off) holds a PR back until its last update, a push,
-a comment or a label, is at least that old. It is off by default: any comment or
-label restarts the wait, so a default of hours left new PRs unrequested and kept
-review-fix pushes from being picked up. It applies to every reason above, a new
-PR included. A person clicking "Request review" is not held back by it: that is
-GitHub's own request, which lib/review-requests.sh answers as before.
-
 Only PRs updated within the last --max-age-days days are looked at, and at most
 --max-requests are made per run (the rest wait for the next one), so a machine
 that was off for a week does not wake up and request a hundred reviews at once.
@@ -58,7 +51,6 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PAGE_SIZE = 50
 MAX_PAGES = 10
 DEFAULT_MAX_AGE_DAYS = 3
-DEFAULT_COOLDOWN_HOURS = 0
 DEFAULT_MAX_REQUESTS = 10
 
 QUERY = (
@@ -176,37 +168,24 @@ def decide(pr, reviewer, members):
     return None
 
 
-def needing_review(gh, repo, reviewer, members, now, max_age_days, cooldown_hours=0.0):
-    """[(number, reason)] for the open PRs that need a request, newest update first.
-
-    A PR updated within `cooldown_hours` is skipped, not counted as stale: the
-    pages run newest first, so the quiet ones come before the ones to ask about.
-    """
+def needing_review(gh, repo, reviewer, members, now, max_age_days):
+    """[(number, reason)] for the open PRs that need a request, newest update first."""
     cutoff = (now - timedelta(days=max_age_days)).strftime(TIME_FORMAT)
-    quiet_since = (now - timedelta(hours=cooldown_hours)).strftime(TIME_FORMAT)
     found = []
     for page in gh.pages(repo, reviewer):
         for pr in page:
-            updated = pr.get("updatedAt") or ""
             # Pages come most recently updated first: the rest are older still.
-            if updated < cutoff:
+            if (pr.get("updatedAt") or "") < cutoff:
                 return found
-            if updated > quiet_since:
-                continue
             reason = decide(pr, reviewer, members)
             if reason:
                 found.append((pr["number"], reason))
     return found
 
 
-def run(
-    gh, repo, reviewer, members, now, max_age_days, max_requests, dry_run, out,
-    cooldown_hours=0.0,
-):  # fmt: skip
+def run(gh, repo, reviewer, members, now, max_age_days, max_requests, dry_run, out):
     """Make the requests. Returns the number that failed."""
-    found = needing_review(
-        gh, repo, reviewer, members, now, max_age_days, cooldown_hours
-    )
+    found = needing_review(gh, repo, reviewer, members, now, max_age_days)
     failed = 0
     for number, reason in found[:max_requests]:
         if dry_run:
@@ -238,8 +217,6 @@ def main(argv=None):
     )
     parser.add_argument("--max-age-days", type=float, default=float(
         os.environ.get("REQUEST_REVIEWS_MAX_AGE_DAYS", DEFAULT_MAX_AGE_DAYS)))  # fmt: skip
-    parser.add_argument("--cooldown-hours", type=float, default=float(
-        os.environ.get("REQUEST_REVIEWS_COOLDOWN_HOURS", DEFAULT_COOLDOWN_HOURS)))  # fmt: skip
     parser.add_argument("--max-requests", type=int, default=int(
         os.environ.get("REQUEST_REVIEWS_MAX_REQUESTS", DEFAULT_MAX_REQUESTS)))  # fmt: skip
     parser.add_argument(
@@ -255,7 +232,6 @@ def main(argv=None):
         failed = run(
             GitHub(), args.repo, args.reviewer, members, stamp,
             args.max_age_days, args.max_requests, args.dry_run, sys.stdout,
-            cooldown_hours=args.cooldown_hours,
         )  # fmt: skip
     except org_gate.OrgGateError as e:
         print(

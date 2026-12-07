@@ -12,7 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 from conftest import SCRIPTS_DIR
@@ -148,7 +148,7 @@ class FakeGitHub:
 
 def sweep(gh, **kwargs):
     out = io.StringIO()
-    args = dict(max_age_days=3, max_requests=10, dry_run=False, cooldown_hours=0)
+    args = dict(max_age_days=3, max_requests=10, dry_run=False)
     args.update(kwargs)
     failed = rr.run(gh, REPO, BOT, MEMBERS, NOW, out=out, **args)
     return failed, out.getvalue()
@@ -200,46 +200,6 @@ class TestTheSweep:
         gh = FakeGitHub([[pr(1)], [pr(2)], [pr(3, updated="2026-11-01T00:00:00Z")]])
         sweep(gh)
         assert [n for _, n, _ in gh.requested] == [1, 2]
-
-    def test_a_pull_request_updated_inside_the_cooldown_waits(self):
-        """NOW is 12:00; 6 hours back is 06:00. A push at 11:00 is too fresh."""
-        gh = FakeGitHub(
-            [
-                [
-                    pr(1, updated="2026-12-04T11:00:00Z"),
-                    pr(2, updated="2026-12-04T05:00:00Z"),
-                ]
-            ]
-        )
-        _, out = sweep(gh, cooldown_hours=6)
-        assert [n for _, n, _ in gh.requested] == [2]
-        assert "#1" not in out
-
-    def test_the_cooldown_applies_to_new_commits_too(self):
-        node = pr(
-            1,
-            head=HEAD,
-            review=("2026-12-04T01:00:00Z", OLD_HEAD),
-            updated="2026-12-04T10:00:00Z",
-        )
-        gh = FakeGitHub([[node]])
-        sweep(gh, cooldown_hours=6)
-        assert gh.requested == []
-
-    def test_a_pull_request_is_asked_once_it_has_been_quiet_long_enough(self):
-        gh = FakeGitHub([[pr(1, updated="2026-12-04T06:00:00Z")]])
-        sweep(gh, cooldown_hours=6)
-        assert [n for _, n, _ in gh.requested] == [1]
-
-    def test_a_fresh_pull_request_does_not_hide_the_older_ones_behind_it(self):
-        gh = FakeGitHub(
-            [
-                [pr(1, updated="2026-12-04T11:59:00Z")],
-                [pr(2, updated="2026-12-03T00:00:00Z")],
-            ]
-        )
-        sweep(gh, cooldown_hours=6)
-        assert [n for _, n, _ in gh.requested] == [2]
 
     def test_a_run_makes_at_most_the_cap(self):
         gh = FakeGitHub([[pr(n) for n in range(1, 6)]])
@@ -312,8 +272,6 @@ def script_env(tmp_dir):
         "STUB_GRAPHQL": answer,
         "STUB_LOG": log,
         "STUB_FAIL": "",
-        # The cooldown has its own tests; these PRs are updated just now.
-        "REQUEST_REVIEWS_COOLDOWN_HOURS": "0",
     }
     env.pop("BOT_CONFIG_FILE", None)
     env.pop("REVIEWER_AGENT", None)
@@ -366,34 +324,6 @@ class TestTheScript:
         assert posts == [
             f"api --method POST repos/{REPO}/pulls/7/requested_reviewers -f reviewers[]={BOT}"
         ]
-
-    def test_the_cooldown_is_off_unless_asked_for(self, monkeypatch):
-        """A new PR, or a push after a review, is requested on the next run. A
-        default of hours left both waiting, since any comment or label on the PR
-        restarts the wait."""
-        monkeypatch.delenv("REQUEST_REVIEWS_COOLDOWN_HOURS", raising=False)
-        seen = {}
-
-        def fake_run(*args, **kwargs):
-            seen.update(kwargs)
-            return 0
-
-        monkeypatch.setattr(rr, "run", fake_run)
-        monkeypatch.setattr(rr.org_gate, "load_members", lambda: set())
-        assert rr.main(["--repo", REPO, "--reviewer", BOT]) == 0
-        assert seen["cooldown_hours"] == 0
-
-    def test_the_cooldown_can_be_turned_on(self, script_env):
-        old = (datetime.now(timezone.utc) - timedelta(hours=7)).strftime(rr.TIME_FORMAT)
-        result, calls = script_env(
-            [fresh(number=1), fresh(number=2, updated=old)],
-            REQUEST_REVIEWS_COOLDOWN_HOURS="6",
-        )
-        assert result.returncode == 0, result.stderr
-        assert "on #2: new pull request" in result.stdout
-        assert "#1" not in result.stdout
-        posts = [c for c in calls if "requested_reviewers" in c]
-        assert len(posts) == 1 and "pulls/2/" in posts[0]
 
     def test_it_asks_about_the_configured_repo_and_reviewer(self, script_env):
         _, calls = script_env([])
