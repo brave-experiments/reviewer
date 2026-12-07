@@ -26,10 +26,10 @@ review, so the queue is GitHub's, not a file here: a PR that was answered stays
 quiet until it changes again. The requests this makes are what
 lib/review-requests.sh turns into reviews.
 
-A PR is only asked about once it has been quiet for --cooldown-hours (default 6):
-its last update, a push, a comment or a label, must be at least that old. A
-review on every push of a branch someone is still working on is mostly noise, so
-the request waits for the pushes to stop. It applies to every reason above, a new
+--cooldown-hours (default 0, off) holds a PR back until its last update, a push,
+a comment or a label, is at least that old. It is off by default: any comment or
+label restarts the wait, so a default of hours left new PRs unrequested and kept
+review-fix pushes from being picked up. It applies to every reason above, a new
 PR included. A person clicking "Request review" is not held back by it: that is
 GitHub's own request, which lib/review-requests.sh answers as before.
 
@@ -58,7 +58,7 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PAGE_SIZE = 50
 MAX_PAGES = 10
 DEFAULT_MAX_AGE_DAYS = 3
-DEFAULT_COOLDOWN_HOURS = 6
+DEFAULT_COOLDOWN_HOURS = 0
 DEFAULT_MAX_REQUESTS = 10
 
 QUERY = (

@@ -367,7 +367,23 @@ class TestTheScript:
             f"api --method POST repos/{REPO}/pulls/7/requested_reviewers -f reviewers[]={BOT}"
         ]
 
-    def test_the_default_cooldown_is_six_hours(self, script_env):
+    def test_the_cooldown_is_off_unless_asked_for(self, monkeypatch):
+        """A new PR, or a push after a review, is requested on the next run. A
+        default of hours left both waiting, since any comment or label on the PR
+        restarts the wait."""
+        monkeypatch.delenv("REQUEST_REVIEWS_COOLDOWN_HOURS", raising=False)
+        seen = {}
+
+        def fake_run(*args, **kwargs):
+            seen.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(rr, "run", fake_run)
+        monkeypatch.setattr(rr.org_gate, "load_members", lambda: set())
+        assert rr.main(["--repo", REPO, "--reviewer", BOT]) == 0
+        assert seen["cooldown_hours"] == 0
+
+    def test_the_cooldown_can_be_turned_on(self, script_env):
         old = (datetime.now(timezone.utc) - timedelta(hours=7)).strftime(rr.TIME_FORMAT)
         result, calls = script_env(
             [fresh(number=1), fresh(number=2, updated=old)],

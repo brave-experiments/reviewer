@@ -43,7 +43,18 @@ if ! token=$(gh_as_reviewer auth token --hostname github.com 2>/dev/null) || [ -
   exit 1
 fi
 
-login=$(GH_TOKEN="$token" gh api user --jq .login 2>/dev/null || true)
+# An empty answer is GitHub or the network failing, not the wrong account: ask again
+# before giving up, and say which of the two it was.
+login=""
+for attempt in 1 2 3; do
+  login=$(GH_TOKEN="$token" gh api user --jq .login 2>/dev/null || true)
+  [ -n "$login" ] && break
+  [ "$attempt" -lt 3 ] && sleep "${AS_REVIEWER_RETRY_DELAY:-3}"
+done
+if [ -z "$login" ]; then
+  echo "Error: GitHub did not say who the gh login in $REVIEWER_GH_CONFIG_DIR is (3 tries); skipping this run." >&2
+  exit 1
+fi
 if [ "$(tr '[:upper:]' '[:lower:]' <<< "$login")" != "$(tr '[:upper:]' '[:lower:]' <<< "$REVIEWER_USERNAME")" ]; then
   echo "Error: the gh login in $REVIEWER_GH_CONFIG_DIR resolves to '${login:-nobody}', not '$REVIEWER_USERNAME'." >&2
   echo "  Run 'make setup' to log the right account in." >&2
