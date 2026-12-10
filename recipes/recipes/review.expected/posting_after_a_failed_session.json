@@ -1,0 +1,150 @@
+[
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "sync target repo"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "prepare",
+      "--",
+      "#1668",
+      "open",
+      "--auto"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "prepare"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/manifest.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read manifest"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/timeout-tree.sh",
+      "7200",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "session",
+      "--work-dir",
+      "/var/tmp/review-prs/review-prs-abc"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "review session",
+    "retcode": 1
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "collect",
+      "--work-dir",
+      "/var/tmp/review-prs/review-prs-abc"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "collect and post"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "ensure_directory",
+      "[WORKSPACE]/review-results",
+      "--mode",
+      "0o777"
+    ],
+    "name": "create results directory"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/manifest.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read reviewed manifest"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "{\n  \"auto_mode\": true,\n  \"cached_prs\": [],\n  \"errors\": [],\n  \"needs_model\": true,\n  \"prs\": [\n    {\n      \"number\": 1668,\n      \"worktree_path\": \"/var/tmp/review-prs/review-prs-abc/pr_1668/source\"\n    }\n  ],\n  \"target_repo_path\": \"/home/reviewer/brave-core\"\n}",
+      "[WORKSPACE]/review-results/manifest.json"
+    ],
+    "name": "keep manifest"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/pr_1668/validated.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read findings of PR 1668"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "ensure_directory",
+      "[WORKSPACE]/review-results/pr_1668",
+      "--mode",
+      "0o777"
+    ],
+    "name": "create results directory of PR 1668"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "{\n  \"violations\": [\n    {\n      \"line\": 0\n    },\n    {\n      \"line\": 1\n    }\n  ]\n}",
+      "[WORKSPACE]/review-results/pr_1668/validated.json"
+    ],
+    "name": "keep findings of PR 1668"
+  },
+  {
+    "failure": {
+      "failure": {},
+      "humanReason": "The review session failed with exit code 1.\n\nReviewed 1 PR(s):\n- #1668: 2 finding(s)\n\nWork directory: /var/tmp/review-prs/review-prs-abc; kept in review-results/."
+    },
+    "name": "$result"
+  }
+]

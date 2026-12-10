@@ -1,0 +1,29 @@
+[
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "sync target repo"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "prepare",
+      "--",
+      "#1668",
+      "open",
+      "--auto"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "prepare"
+  },
+  {
+    "failure": {
+      "humanReason": "prepare-review.py did not prepare a run (exit code 0)."
+    },
+    "name": "$result"
+  }
+]

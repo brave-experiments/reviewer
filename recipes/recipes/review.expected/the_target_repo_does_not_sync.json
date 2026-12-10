@@ -1,0 +1,16 @@
+[
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "sync target repo",
+    "retcode": 1
+  },
+  {
+    "failure": {
+      "humanReason": "The target repository did not sync: exit code 1."
+    },
+    "name": "$result"
+  }
+]

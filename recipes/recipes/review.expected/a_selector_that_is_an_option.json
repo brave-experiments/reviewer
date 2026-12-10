@@ -1,0 +1,9 @@
+[
+  {
+    "failure": {
+      "failure": {},
+      "humanReason": "selector must name the PRs to review, as `#1668`, `1d` or `page2`"
+    },
+    "name": "$result"
+  }
+]

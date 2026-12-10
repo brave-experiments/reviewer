@@ -1,0 +1,104 @@
+[
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "sync target repo"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "prepare",
+      "--",
+      "#1668",
+      "open",
+      "--auto"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "prepare"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/manifest.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read manifest"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "select",
+      "--work-dir",
+      "/var/tmp/review-prs/review-prs-abc"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "select candidates"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "cleanup",
+      "--work-dir",
+      "/var/tmp/review-prs/review-prs-abc"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "clean up worktrees"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "ensure_directory",
+      "[WORKSPACE]/review-results",
+      "--mode",
+      "0o777"
+    ],
+    "name": "create results directory"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/manifest.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read reviewed manifest"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "{\n  \"auto_mode\": true,\n  \"cached_prs\": [],\n  \"errors\": [],\n  \"needs_model\": false,\n  \"prs\": [],\n  \"target_repo_path\": \"/home/reviewer/brave-core\"\n}",
+      "[WORKSPACE]/review-results/manifest.json"
+    ],
+    "name": "keep manifest"
+  },
+  {
+    "name": "$result",
+    "summaryMarkdown": "No PR needed a review.\n\nDry run: nothing was posted and the reviewed state was not advanced.\n\nWork directory: /var/tmp/review-prs/review-prs-abc; kept in review-results/."
+  }
+]

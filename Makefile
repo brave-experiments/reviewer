@@ -1,4 +1,4 @@
-.PHONY: test lint format check check-reviewdog check-reviewdog-full setup init link-agents schedules schedules-review remove-schedules remove-schedules-review view-schedules clean
+.PHONY: test test-recipes lint format check check-reviewdog check-reviewdog-full setup init link-agents schedules schedules-review remove-schedules remove-schedules-review view-schedules clean
 
 # Prefer .venv when it exists so no target needs an activated shell. PEP 668
 # interpreters (Homebrew, recent Debian) refuse a system-wide pytest install, so
@@ -11,6 +11,12 @@ RUFF := $(if $(wildcard $(VENV)/bin/ruff),$(VENV)/bin/ruff,ruff)
 # Run the test suite
 test:
 	$(PYTHON) -m pytest tests/ -v
+
+# Run the recipes' own tests, on the recipes engine of a brave-core checkout:
+# BRAVE_CORE_RECIPES_ENGINE=<checkout>/tools/recipes/engine.py make test-recipes
+test-recipes:
+	@test -n "$$BRAVE_CORE_RECIPES_ENGINE" || { echo "Set BRAVE_CORE_RECIPES_ENGINE to a brave-core checkout's tools/recipes/engine.py." >&2; exit 1; }
+	vpython3 "$$BRAVE_CORE_RECIPES_ENGINE" test run --recipes-repo . --repo reviewer
 
 # Lint Python files (check only)
 lint:

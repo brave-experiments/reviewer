@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package recipes.reviewer.review;
+
+message EnvProperties {
+  // The checkout of the reviewer that the run uses: its scripts, its config
+  // and the agent links `make setup` made. An absolute path.
+  string REVIEWER_CHECKOUT = 1;
+}
+
+message InputProperties {
+  // What prepare-review.py selects: a PR as `#1668`, the PRs updated within
+  // a period as `1d`, or a page of them as `page2`.
+  string selector = 1;
+  // `open`, `closed` or `all`; open if empty.
+  string state = 2;
+  // Reviews every file of each PR, not only what changed since the last review.
+  bool full = 3;
+  // Reviews first the PRs that ask for the reviewer.
+  bool reviewer_priority = 4;
+  // Reviews at most this many PRs; no limit if 0.
+  int32 max_prs = 5;
+  // The model of the agent session, as `reviewer.claudeModel` names one; the
+  // config's if empty.
+  string model = 6;
+  // The named config, `config.<instance>.json` in the checkout; the
+  // environment's BOT_INSTANCE, or else config.json, if empty.
+  string instance = 7;
+  // How long the agent session may run; 7200 if 0.
+  int32 session_timeout_seconds = 8;
+  // Posts what the validators kept, and advances the reviewed state. Without
+  // it the run stops short of the collector and writes nothing to GitHub.
+  bool post = 9;
+}

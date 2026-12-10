@@ -1,0 +1,42 @@
+[
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "sync target repo"
+  },
+  {
+    "cmd": [
+      "/home/reviewer/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "/home/reviewer/reviewer/scripts/review-phase.sh",
+      "prepare",
+      "--",
+      "#1668",
+      "open",
+      "--auto"
+    ],
+    "cwd": "/home/reviewer/reviewer",
+    "name": "prepare"
+  },
+  {
+    "cmd": [
+      "/agent/depot_tools/vpython3",
+      "-u",
+      "RECIPE_MODULE[file]/resources/fileutil.py",
+      "--json-output",
+      "/path/to/tmp/json",
+      "copy",
+      "/var/tmp/review-prs/review-prs-abc/manifest.json",
+      "/path/to/tmp/"
+    ],
+    "name": "read manifest"
+  },
+  {
+    "failure": {
+      "humanReason": "The manifest of /var/tmp/review-prs/review-prs-abc could not be read."
+    },
+    "name": "$result"
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "failure": {
+      "humanReason": "REVIEWER_CHECKOUT names no reviewer checkout."
+    },
+    "name": "$result"
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "cmd": [
+      "[WORKSPACE]/reviewer/scripts/sync-target-repo.sh"
+    ],
+    "cwd": "[WORKSPACE]/reviewer",
+    "name": "sync target repo"
+  },
+  {
+    "cmd": [
+      "[WORKSPACE]/reviewer/scripts/as-reviewer.sh",
+      "--",
+      "[WORKSPACE]/reviewer/scripts/review-phase.sh",
+      "prepare",
+      "--",
+      "#1",
+      "open",
+      "--auto"
+    ],
+    "cwd": "[WORKSPACE]/reviewer",
+    "name": "prepare",
+    "retcode": 1
+  },
+  {
+    "failure": {
+      "humanReason": "prepare-review.py did not prepare a run (exit code 1)."
+    },
+    "name": "$result"
+  }
+]
