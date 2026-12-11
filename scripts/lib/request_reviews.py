@@ -17,7 +17,10 @@ A PR gets a request when all of these hold:
       - the reviewer has never reviewed it (a new PR, or a draft that was marked
         ready for review);
       - the head commit is not the one the reviewer's last review was made on
-        (new commits since); or
+        (new commits since), unless the profile sets
+        "requestReviewsOnNewCommits": false (--no-new-commits), as brave-core
+        does: the sweep still reviews a push, but nothing is requested for it,
+        so the review is not mistaken for a person asking about their fix; or
       - it was marked ready for review after the reviewer's last review (a draft
         that comes back).
 
@@ -30,7 +33,7 @@ Only PRs updated within the last --max-age-days days are looked at, and at most
 --max-requests are made per run (the rest wait for the next one), so a machine
 that was off for a week does not wake up and request a hundred reviews at once.
 
-    python3 request_reviews.py --repo OWNER/NAME --reviewer LOGIN [--dry-run]
+    python3 request_reviews.py --repo OWNER/NAME --reviewer LOGIN [--no-new-commits] [--dry-run]
 
 Exit codes: 0 done (including "nothing to do"), 1 a query or a request failed or
 the members file cannot be read. Nothing is requested on a failed query.
@@ -139,8 +142,11 @@ def _nodes(value):
     return [n for n in nodes or [] if isinstance(n, dict)]
 
 
-def decide(pr, reviewer, members):
-    """Why this PR needs a review request, or None when it does not."""
+def decide(pr, reviewer, members, new_commits=True):
+    """Why this PR needs a review request, or None when it does not.
+
+    `new_commits` False leaves a PR that was reviewed before alone when it only
+    has new commits."""
     author = (pr.get("author") or {}).get("login") or ""
     if not author or author.lower() == reviewer.lower():
         return None
@@ -160,7 +166,7 @@ def decide(pr, reviewer, members):
     if not reviews:
         return "marked ready for review" if ready else "new pull request"
     last = reviews[-1]
-    if (last.get("commit") or {}).get("oid") != pr.get("headRefOid"):
+    if new_commits and (last.get("commit") or {}).get("oid") != pr.get("headRefOid"):
         return "new commits since the last review"
     # ISO 8601 UTC timestamps compare correctly as strings.
     if ready and ready > (last.get("submittedAt") or ""):
@@ -168,7 +174,7 @@ def decide(pr, reviewer, members):
     return None
 
 
-def needing_review(gh, repo, reviewer, members, now, max_age_days):
+def needing_review(gh, repo, reviewer, members, now, max_age_days, new_commits=True):
     """[(number, reason)] for the open PRs that need a request, newest update first."""
     cutoff = (now - timedelta(days=max_age_days)).strftime(TIME_FORMAT)
     found = []
@@ -177,15 +183,18 @@ def needing_review(gh, repo, reviewer, members, now, max_age_days):
             # Pages come most recently updated first: the rest are older still.
             if (pr.get("updatedAt") or "") < cutoff:
                 return found
-            reason = decide(pr, reviewer, members)
+            reason = decide(pr, reviewer, members, new_commits)
             if reason:
                 found.append((pr["number"], reason))
     return found
 
 
-def run(gh, repo, reviewer, members, now, max_age_days, max_requests, dry_run, out):
+def run(
+    gh, repo, reviewer, members, now, max_age_days, max_requests, dry_run, out,
+    new_commits=True,
+):  # fmt: skip
     """Make the requests. Returns the number that failed."""
-    found = needing_review(gh, repo, reviewer, members, now, max_age_days)
+    found = needing_review(gh, repo, reviewer, members, now, max_age_days, new_commits)
     failed = 0
     for number, reason in found[:max_requests]:
         if dry_run:
@@ -220,6 +229,11 @@ def main(argv=None):
     parser.add_argument("--max-requests", type=int, default=int(
         os.environ.get("REQUEST_REVIEWS_MAX_REQUESTS", DEFAULT_MAX_REQUESTS)))  # fmt: skip
     parser.add_argument(
+        "--no-new-commits",
+        action="store_true",
+        help="do not request a review just because a reviewed PR has new commits",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="say what would be requested, request nothing",
@@ -232,6 +246,7 @@ def main(argv=None):
         failed = run(
             GitHub(), args.repo, args.reviewer, members, stamp,
             args.max_age_days, args.max_requests, args.dry_run, sys.stdout,
+            new_commits=not args.no_new_commits,
         )  # fmt: skip
     except org_gate.OrgGateError as e:
         print(

@@ -1,6 +1,7 @@
 {
   "description": "brave-core: a Chromium-derived checkout built with pnpm, gtest binaries, and chromium_src overrides.",
   "requestReviews": true,
+  "requestReviewsOnNewCommits": false,
   "review": {
     "requestChanges": true,
     "labelPrs": {
