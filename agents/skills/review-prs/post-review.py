@@ -632,14 +632,43 @@ def blocks_merge(violations, still_open):
     return bool(still_open) or any(v.get("severity") != "low" for v in violations)
 
 
-def still_open_as_violations(still_open):
+NOT_FIXED_PREFIX = "**Not fixed.**"
+
+
+def _marker(thread):
+    """Hidden tag naming the thread a verdict answers, so a later review can
+    tell it was answered even after GitHub moves or clears the line."""
+    return f"<!-- not-fixed: {thread.get('url') or thread.get('thread_id')} -->"
+
+
+def _already_answered(thread, existing_comments, reviewer_username):
+    """Whether the bot already said "Not fixed" about this thread. The verdict is
+    a new top-level comment, so saying it again on every push or re-request
+    piles up copies of the same answer."""
+    marker = _marker(thread)
+    return any(
+        (reviewer_username is None or c.get("user") == reviewer_username)
+        and (c.get("body") or "").lstrip().startswith(NOT_FIXED_PREFIX)
+        and (
+            marker in (c.get("body") or "")
+            or (c.get("path") == thread["path"] and c.get("line") == thread["line"])
+        )
+        for c in existing_comments
+    )
+
+
+def still_open_as_violations(still_open, existing_comments=(), reviewer_username=None):
     """The earlier comments a re-requested review found unanswered, as inline
     comments on the lines they were first made on. A review carries no body,
-    so this is how a verdict of "not fixed" is said at all."""
+    so this is how a verdict of "not fixed" is said at all. A thread the bot
+    already answered this way is not answered again."""
     violations = []
     for t in still_open:
         if not t.get("path") or not t.get("line"):
             log(f"NO LINE: {t.get('url')} — cannot answer it inline")
+            continue
+        if _already_answered(t, existing_comments, reviewer_username):
+            log(f'ANSWERED: {t["path"]}:{t["line"]} — "Not fixed" already posted')
             continue
         reason = (t.get("reason") or "").strip()
         violations.append(
@@ -648,8 +677,9 @@ def still_open_as_violations(still_open):
                 "line": t["line"],
                 "severity": "medium",
                 "rule": "earlier-comment",
-                "draft_comment": "**Not fixed.** "
-                + (reason or "The change does not answer the comment above."),
+                "draft_comment": f"{NOT_FIXED_PREFIX} "
+                + (reason or "The change does not answer the comment above.")
+                + f"\n\n{_marker(t)}",
             }
         )
     return violations
@@ -845,12 +875,17 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
                 return result
             # Someone asked for this review again. Silence leaves the request
             # open for ever, so answer it: the fix is not good enough.
-            violations = still_open_as_violations(still_open)
+            violations = still_open_as_violations(
+                still_open, existing_comments, reviewer_username
+            )
             answering = True
             if not violations:
-                # No line to put the verdict on. Never fall through to an
-                # approval with a comment still open.
-                log(f"AUTO: {link} - earlier comments still open, no line to answer on")
+                # No line to put the verdict on, or every one was answered
+                # already. Never fall through to an approval with a comment
+                # still open.
+                log(
+                    f"AUTO: {link} - earlier comments still open, nothing new to answer"
+                )
                 return result
 
         if not violations:

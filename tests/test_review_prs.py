@@ -2191,7 +2191,91 @@ class TestEarlierComments:
         ((vs, event),) = posted
         assert event == "REQUEST_CHANGES"
         assert [(v["file"], v["line"]) for v in vs] == [("f2.rs", 2)]
-        assert vs[0]["draft_comment"] == "**Not fixed.** The message still says X."
+        assert vs[0]["draft_comment"].startswith(
+            "**Not fixed.** The message still says X."
+        )
+        assert "<!-- not-fixed: https://x/2 -->" in vs[0]["draft_comment"]
+
+    def test_a_requested_review_does_not_repeat_a_verdict_already_posted(
+        self, post, sent, monkeypatch
+    ):
+        """Every push re-requested the bot, which answered the same open comment
+        with a fresh "Not fixed" each time (3, 6, 12 copies on one PR)."""
+        monkeypatch.setattr(
+            post,
+            "post_batch_review",
+            lambda *a, **k: pytest.fail("the verdict is already on the PR"),
+        )
+        thread = self.thread(2, False, "The message still says X.")
+        earlier = {
+            "path": "f2.rs",
+            "line": None,  # GitHub clears the line once the code moves
+            "user": "bot",
+            "body": "**Not fixed.** Old reason.\n\n<!-- not-fixed: https://x/2 -->",
+        }
+        monkeypatch.setattr(post, "fetch_existing_comments", lambda r, n: [earlier])
+        pr = dict(self.PR, reviewRequested=True, open_threads=[thread])
+        result = post.process_pr(pr, "o/r", "bot", True)
+        assert result["status"] == "skipped" and "approve" not in sent
+
+    def test_a_verdict_on_the_same_line_counts_even_without_the_tag(
+        self, post, sent, monkeypatch
+    ):
+        earlier = {
+            "path": "f2.rs",
+            "line": 2,
+            "user": "bot",
+            "body": "**Not fixed.** x",
+        }
+        assert (
+            post.still_open_as_violations(
+                [self.thread(2, False, "Y.")], [earlier], "bot"
+            )
+            == []
+        )
+        # Another account's comment, or another thread, does not hide it.
+        other = dict(earlier, user="someone")
+        assert post.still_open_as_violations(
+            [self.thread(2, False, "Y.")], [other], "bot"
+        )
+        assert post.still_open_as_violations(
+            [self.thread(3, False, "Y.")], [earlier], "bot"
+        )
+
+    def test_a_verdict_is_not_itself_an_open_finding(self, prep, monkeypatch):
+        """Each unresolved "Not fixed" was read as a finding of its own and
+        answered with another one, so the copies multiplied on every review."""
+
+        def node(n, body):
+            return {
+                "id": f"T{n}",
+                "isResolved": False,
+                "comments": {
+                    "nodes": [
+                        {
+                            "author": {"login": "bot"},
+                            "path": "a.cc",
+                            "line": n,
+                            "url": f"https://x/{n}",
+                            "body": body,
+                        }
+                    ]
+                },
+            }
+
+        data = {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            node(1, "**Severity: High**\n\nBug."),
+            node(2, "**Not fixed.** Still a bug.\n\n<!-- not-fixed: https://x/1 -->"),
+        ]}}}}  # fmt: skip
+        monkeypatch.setattr(
+            prep.subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(
+                a, 0, json.dumps({"data": data}), ""
+            ),
+        )
+        threads = prep.fetch_open_bot_threads(7, "bot")
+        assert [t["thread_id"] for t in threads] == ["T1"]
 
     def test_a_requested_review_with_nowhere_to_answer_never_approves(
         self, post, sent, monkeypatch
