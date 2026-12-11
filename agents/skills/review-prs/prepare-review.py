@@ -1119,6 +1119,11 @@ def fetch_open_bot_threads(pr_number, reviewer_username):
         ):
             continue
         c = first[0]
+        if (c.get("body") or "").startswith("**Not fixed.**"):
+            # The bot's own verdict on another thread (post-review.py), not a
+            # finding. Answering it with another verdict made the copies grow
+            # on every review.
+            continue
         threads.append(
             {
                 "thread_id": node["id"],
