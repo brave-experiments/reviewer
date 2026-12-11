@@ -106,6 +106,26 @@ class TestWhatNeedsARequest:
         node = pr(head=HEAD, review=("2026-12-04T09:00:00Z", OLD_HEAD))
         assert why(node) == "new commits since the last review"
 
+    def test_new_commits_are_left_alone_when_the_profile_turns_them_off(self):
+        """brave-core: a push must not queue the reviewer, which reads a request
+        as a person asking whether their fix worked."""
+        node = pr(head=HEAD, review=("2026-12-04T09:00:00Z", OLD_HEAD))
+        assert rr.decide(node, BOT, MEMBERS, new_commits=False) is None
+
+    def test_the_other_reasons_stand_when_new_commits_are_off(self):
+        def off(node):
+            return rr.decide(node, BOT, MEMBERS, new_commits=False)
+
+        assert off(pr()) == "new pull request"
+        assert off(pr(ready="2026-12-04T10:00:00Z")) == "marked ready for review"
+        back = pr(
+            head=OLD_HEAD,
+            review=("2026-12-04T09:00:00Z", HEAD),
+            ready="2026-12-04T10:00:00Z",
+        )
+        assert off(back) == "marked ready for review again"
+        assert off(pr(draft=True, review=("2026-12-04T09:00:00Z", OLD_HEAD))) is None
+
     def test_a_reviewed_head_is_left_alone(self):
         """GitHub drops the request on a review, so this is what keeps a PR the
         reviewer already answered from being asked again on every poll."""
@@ -344,6 +364,36 @@ class TestTheScript:
         assert result.returncode == 0, result.stderr
         assert "would request review" in result.stdout
         assert not [c for c in calls if "requested_reviewers" in c]
+
+    def test_the_profile_can_turn_off_the_new_commits_request(
+        self, script_env, tmp_dir
+    ):
+        """brave-core sets requestReviewsOnNewCommits: false; bravebot does not."""
+        pushed = fresh(number=8, head=HEAD, review=("2026-12-04T09:00:00Z", OLD_HEAD))
+        new = fresh(number=9)
+        profile_dir = os.path.join(tmp_dir, "bot", "projects", "p")
+        os.makedirs(profile_dir)
+        config = os.path.join(tmp_dir, "bot", "config.json")
+        with open(config) as f:
+            cfg = json.load(f)
+        cfg["project"]["profile"] = "p"
+        with open(config, "w") as f:
+            json.dump(cfg, f)
+
+        def posted(profile):
+            with open(os.path.join(profile_dir, "profile.json"), "w") as f:
+                json.dump(profile, f)
+            log = os.path.join(tmp_dir, "gh.log")
+            if os.path.exists(log):
+                os.remove(log)  # the stub appends across runs
+            result, calls = script_env([pushed, new])
+            assert result.returncode == 0, result.stderr
+            return [c.split("/")[-2] for c in calls if "requested_reviewers" in c]
+
+        assert posted({"requestReviews": True}) == ["8", "9"]
+        assert posted(
+            {"requestReviews": True, "requestReviewsOnNewCommits": False}
+        ) == ["9"]
 
     def test_a_failed_query_requests_nothing_and_says_why(self, script_env):
         result, calls = script_env([fresh(number=7)], STUB_FAIL="1")

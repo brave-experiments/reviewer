@@ -78,7 +78,11 @@ review-request poll) uses no model, so it costs no tokens. It requests a review 
 open PR whose author is an org member and that is not a draft, when the reviewer has
 never reviewed it, when it has new commits since the reviewer's last review, or when it
 was marked ready for review again. A draft is skipped until it is marked ready.
-bravebot and brave-core both set it. A checkout with more than one config turns it on for
+bravebot and brave-core both set it. A profile can also set
+`"requestReviewsOnNewCommits": false` (brave-core does) to drop the new-commits case: the
+reviewer is then requested only on a PR it has never reviewed and on a draft marked ready,
+and a push to a reviewed PR is left to the sweep. Without that key, new commits are requested.
+A checkout with more than one config turns it on for
 every instance, whatever the profile says, and a config's `schedules.requestReviews`
 (`true` or `false`) outranks both; see [Several configs](../docs/instances.md#schedules).
 To stop one, set the key to `false` (or remove it) and run
