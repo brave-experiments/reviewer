@@ -39,7 +39,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 import importlib.util
 
 import incremental_scope
-from lib import pr_labels
+from lib import knowledge_base, pr_labels
 from lib.load_config import (
     load_config,
     load_profile,
@@ -1383,6 +1383,19 @@ For example, if the heading has <a id="CS-042"></a> above it, the link is ...cod
 
 CRITICAL: The rule_link fragment MUST be an exact <a id="..."> value from the rules below, copied verbatim. Do NOT invent IDs, guess ID numbers, or construct anchors from heading text. A finding you cannot link to a rule below is not a finding for this review: leave it out."""
 
+_KNOWLEDGE_BASE_LINK_REQUIREMENT = """\
+Knowledge base link requirement: each rule below is a file of its own, headed by its name, severity and URL. Every violation MUST carry that URL, copied exactly, as `rule_link`, and set `rule` to the last path segment of the rule's name. A finding you cannot link to a rule below is not a finding for this review: leave it out.
+
+Severity: a rule's `blocking` is "high", `should_fix` is "medium", and `nit` or `optional` is "low". Each rule says what it flags and what it leaves alone, and shows a good and a bad example: read both before you decide. A rule "Matched on the lines it is about" came from lines the diff adds, so start there."""
+
+_KNOWLEDGE_BASE_AUDIT_REQUIREMENT = """\
+Systematic Audit Requirement:
+CRITICAL — this is what prevents you from stopping after finding a few violations.
+Work through the rules one by one, checking each against the diff, and put one entry per rule in `audit`, named by its `###` heading:
+- "PASS: <rule name>" — checked the diff, no violation found
+- "N/A: <rule name>" — the rule doesn't apply to the types of changes in this diff
+- "FAIL: <rule name>" — violation found; it must have an entry in `violations`"""
+
 _PRIOR_COMMENTS_RULES = """\
 Prior comments re-review rules:
 - Do NOT re-raise issues that the author or a reviewer has already explained or justified. If a prior comment thread shows the author explaining why a design choice was made (e.g., "only two subclasses will ever use this, both pass constants"), accept that explanation and do not flag the same issue again.
@@ -1521,21 +1534,34 @@ def build_detect_prompt(
     parts = _prompt_header(ctx)
     parts += _diff_parts(diff_text, stubs, ranges)
     parts += _prior_parts(ctx)
+    kb = chunk.get("knowledge_base")
+    which = f"chunk {chunk['chunk_index'] + 1} of {chunk['total_chunks']}"
+    heading = (
+        f"Here are the knowledge base rules to check ({which}):"
+        if kb
+        else f"Here are the best practice rules to check ({chunk['doc']}, {which}):"
+    )
     parts += [
-        f"Here are the best practice rules to check ({chunk['doc']}, chunk "
-        f"{chunk['chunk_index'] + 1} of {chunk['total_chunks']}):",
+        heading,
         "```markdown",
         chunk["content"],
         "```",
         "",
         _DETECT_RULES,
         "",
-        _BEST_PRACTICE_LINK_REQUIREMENT.format(bp_link_base=BP_LINK_BASE),
+        (
+            _KNOWLEDGE_BASE_LINK_REQUIREMENT
+            if kb
+            else _BEST_PRACTICE_LINK_REQUIREMENT.format(bp_link_base=BP_LINK_BASE)
+        ),
         "",
     ]
     if ctx.get("prior_comments"):
         parts += [_PRIOR_COMMENTS_RULES, ""]
-    parts += [_SYSTEMATIC_AUDIT_REQUIREMENT, ""]
+    parts += [
+        _KNOWLEDGE_BASE_AUDIT_REQUIREMENT if kb else _SYSTEMATIC_AUDIT_REQUIREMENT,
+        "",
+    ]
     parts.append(_detect_output(candidates_file, chunk_id, rules=True))
     return "\n".join(parts)
 
@@ -2223,6 +2249,17 @@ def process_pr(
         applicable_docs = []
         log(f"  WARNING: discover best practices failed for #{pr_number}: {e}")
 
+    kb_rules = (
+        knowledge_base.match(diff_text, head_sha, TARGET_REPO_PATH, changed, log)
+        if worktree_path
+        else []
+    )
+    kb_file = None
+    if kb_rules:
+        kb_file = os.path.join(pr_work_dir, "knowledge_base_rules.json")
+        knowledge_base.save(kb_rules, kb_file)
+        log(f"  PR #{pr_number}: {len(kb_rules)} knowledge base rules matched")
+
     review_diff = join_sections(review_sections[p] for p in changed)
     diff_file = os.path.join(pr_work_dir, "diff.patch")
     with open(diff_file, "w") as f:
@@ -2344,6 +2381,19 @@ def process_pr(
                 chunk,
             )
 
+    for chunk in knowledge_base.chunk(kb_rules):
+        scope = changed if chunk["whole_change"] else chunk["files"]
+        write_parts(
+            "rules",
+            f"{chunk['doc']}_{chunk['chunk_index']}",
+            scope,
+            omitted,
+            lambda c, d, st, r, rf, cid, chunk=chunk: build_detect_prompt(
+                c, chunk, d, st, r, rf, cid
+            ),
+            chunk,
+        )
+
     code_paths = [p for p in changed if not omitted.get(p)]
     if code_paths:
         write_parts(
@@ -2458,6 +2508,7 @@ def process_pr(
         "worktree_path": worktree_path,
         "source_path": worktree_path or TARGET_REPO_PATH,
         "file_hashes_file": hashes_file,
+        "knowledge_base_file": kb_file,
         "diff_file": diff_file,
         "prior_comments_file": prior_comments_file,
         "open_threads_file": open_threads_file,
