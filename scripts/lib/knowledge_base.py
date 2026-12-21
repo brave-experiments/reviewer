@@ -33,8 +33,8 @@ MATCH_TIMEOUT_S = 600
 # Where a checkout of Chromium's `src` keeps depot_tools, relative to the
 # brave-core checkout inside it.
 _DEPOT_TOOLS = (
-    os.path.join(os.pardir, "third_party", "depot_tools"),
     os.path.join(os.pardir, "vendor", "depot_tools"),
+    os.path.join(os.pardir, "third_party", "depot_tools"),
 )
 
 
