@@ -25,6 +25,7 @@ sys.path.insert(0, SCRIPT_DIR)
 sys.path.insert(0, os.path.join(BOT_DIR, "scripts"))
 import incremental_scope
 from lib import pr_labels
+from lib.knowledge_base import DOC as KNOWLEDGE_BASE_DOC
 from lib.load_config import (
     get_config,
     load_config,
@@ -298,7 +299,9 @@ def describe_checks(pr, violations, project_checks=()):
 
     kinds = {p.get("kind") for p in finished}
     checked = []
-    docs = [p for p in finished if p.get("kind") == "rules"]
+    rule_prompts = [p for p in finished if p.get("kind") == "rules"]
+    docs = [p for p in rule_prompts if p["doc"] != KNOWLEDGE_BASE_DOC]
+    knowledge = [p for p in rule_prompts if p["doc"] == KNOWLEDGE_BASE_DOC]
     if docs:
         names = sorted({os.path.splitext(p["doc"])[0] for p in docs})
         # A chunk split into parts of the diff is still one set of rules.
@@ -311,6 +314,15 @@ def describe_checks(pr, violations, project_checks=()):
             f"**Written best practices.** The changes were compared with "
             f"{_count(rules, 'rule')} from this project's best-practice documents "
             f"({', '.join(names)})."
+        )
+    if knowledge:
+        rules = sum(
+            {p.get("chunk_index"): p.get("rule_count", 0) for p in knowledge}.values()
+        )
+        checked.append(
+            f"**Knowledge base.** The changes were compared with "
+            f"{_count(rules, 'review rule')} that the checkout's knowledge bases "
+            "(Brave's and Chromium's) scope to the code they touch."
         )
     if "correctness" in kinds:
         checked.append(

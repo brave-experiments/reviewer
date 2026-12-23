@@ -526,6 +526,61 @@ class TestProcessPr:
         with open(result["file_hashes_file"]) as f:
             assert json.load(f) == self._hashes(prep)
 
+    def _kb_rule(self, name, files):
+        url = f"https://github.com/brave/brave-core/blob/master/docs/{name}.md"
+        return {
+            "name": name,
+            "severity": "should_fix",
+            "url": url,
+            "summary": "s",
+            "targeted": True,
+            "files": files,
+            "text": f"rule {name}",
+        }
+
+    def test_matched_knowledge_base_rules_get_prompts_scoped_to_their_files(
+        self, prep, stubbed, tmp_dir, monkeypatch
+    ):
+        rules = [
+            self._kb_rule("a", {"browser/a.cc": ["+int x;"]}),
+            self._kb_rule("b", {"browser/a.cc": ["+int x;"]}),
+        ]
+        monkeypatch.setattr(prep.knowledge_base, "match", lambda *a, **k: rules)
+        result, error = self._run(prep, tmp_dir)
+        assert error is None
+        entry = {p["chunk_id"]: p for p in result["subagent_prompts"]}[
+            "knowledge-base_0"
+        ]
+        assert (entry["kind"], entry["doc"], entry["rule_count"]) == (
+            "rules",
+            "knowledge-base",
+            2,
+        )
+        with open(entry["prompt_file"]) as f:
+            prompt = f.read()
+        assert rules[0]["url"] in prompt and rules[1]["url"] in prompt
+        assert "+int x;" in prompt and "+let y = 1" not in prompt
+        with open(result["knowledge_base_file"]) as f:
+            assert set(json.load(f)) == {rules[0]["url"], rules[1]["url"]}
+
+    def test_a_rule_for_the_whole_change_puts_every_file_in_scope(
+        self, prep, stubbed, tmp_dir, monkeypatch
+    ):
+        rules = [self._kb_rule("a", {})]
+        monkeypatch.setattr(prep.knowledge_base, "match", lambda *a, **k: rules)
+        result, _ = self._run(prep, tmp_dir)
+        entry = {p["chunk_id"]: p for p in result["subagent_prompts"]}[
+            "knowledge-base_0"
+        ]
+        with open(entry["prompt_file"]) as f:
+            prompt = f.read()
+        assert "+int x;" in prompt and "+let y = 1" in prompt
+
+    def test_a_checkout_without_rules_adds_no_prompt(self, prep, stubbed, tmp_dir):
+        result, _ = self._run(prep, tmp_dir)
+        assert result["knowledge_base_file"] is None
+        assert all(p.get("doc") != "knowledge-base" for p in result["subagent_prompts"])
+
     def test_a_diff_past_one_read_goes_into_pages_the_prompt_names(
         self, prep, stubbed, tmp_dir, monkeypatch
     ):

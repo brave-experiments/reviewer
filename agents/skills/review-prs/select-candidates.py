@@ -34,6 +34,7 @@ _post = _load("post_review", "post-review.py")
 _prep = _load("prepare_review", "prepare-review.py")
 # scripts/ is on sys.path once the two modules above have loaded.
 import incremental_scope
+import lib.knowledge_base as knowledge_base
 import lib.rule_index as rule_index_lib
 
 # Twice the posting cap, so the cap still has a choice after the validator drops some.
@@ -80,8 +81,13 @@ def load_candidates(pr):
 _RULES_BY_DOC = {}
 
 
-def rule_text(rule_link, bp_dir):
-    """The text of the rule a link's anchor names, or None if it names none."""
+def rule_text(rule_link, bp_dir, kb_rules=None):
+    """The text of the rule a link names, or None if it names none.
+
+    A link is a knowledge base rule's URL when `kb_rules` has it, else an anchor
+    in a best-practices doc."""
+    if kb_rules and rule_link in kb_rules:
+        return kb_rules[rule_link]["text"]
     m = re.search(r"/([^/]+\.md)#([A-Za-z0-9_-]+)$", rule_link or "")
     if not m:
         return None
@@ -113,9 +119,10 @@ def select(pr, violations, existing_comments, bp_dir, reviewer_username=None):
         key=lambda v: _post.SEVERITY_ORDER.get(v.get("severity", "low"), 2),
     )
     violations = _post.filter_violations_by_rule_link(violations)
+    kb_rules = knowledge_base.load(pr.get("knowledge_base_file"))
     known = []
     for v in violations:
-        if v.get("rule_link") and rule_text(v["rule_link"], bp_dir) is None:
+        if v.get("rule_link") and rule_text(v["rule_link"], bp_dir, kb_rules) is None:
             log(
                 f"DROPPED: {v.get('file')}:{v.get('line')} cites "
                 f"{v['rule_link']}, which names no rule"
@@ -170,7 +177,7 @@ def rule_index(pr, bp_dir):
     docs = [
         p["doc"]
         for p in pr.get("subagent_prompts", [])
-        if p.get("kind") == "rules" and p.get("doc")
+        if p.get("kind") == "rules" and p.get("doc") and p["doc"] != knowledge_base.DOC
     ]
     return rule_index_lib.index_for(bp_dir, docs, _prep.BP_LINK_BASE)
 
@@ -188,9 +195,10 @@ def write_validator(pr, candidates, reviewer_username, bp_dir, threads=()):
         entry = {"id": f"c{i}"}
         entry.update({k: v[k] for k in _CANDIDATE_FIELDS if k in v})
         numbered.append(entry)
+    kb_rules = knowledge_base.load(pr.get("knowledge_base_file"))
     cited = []
     for link in dict.fromkeys(v["rule_link"] for v in candidates if v.get("rule_link")):
-        cited.append((link, rule_text(link, bp_dir)))
+        cited.append((link, rule_text(link, bp_dir, kb_rules)))
     diff_text, ranges = validator_diff(
         pr.get("diff_file", ""), {v["file"] for v in candidates}
     )
