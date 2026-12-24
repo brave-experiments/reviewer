@@ -36,9 +36,10 @@ def pr(
     requested=(),
     review=None,
     ready=None,
+    state="COMMENTED",
     updated="2026-12-04T11:00:00Z",
 ):
-    """A PR node as the GraphQL query returns it. `review` is (submittedAt, commit)."""
+    """A PR node as the GraphQL query returns it. `review` is (submittedAt, commit); `state` is its state."""
     return {
         "number": number,
         "isDraft": draft,
@@ -53,7 +54,13 @@ def pr(
             + [{"requestedReviewer": {"__typename": "Team"}}]  # a team has no login
         },
         "reviews": {
-            "nodes": [{"submittedAt": review[0], "commit": {"oid": review[1]}}]
+            "nodes": [
+                {
+                    "state": state,
+                    "submittedAt": review[0],
+                    "commit": {"oid": review[1]},
+                }
+            ]
             if review
             else []
         },
@@ -135,6 +142,44 @@ class TestWhatNeedsARequest:
         """Reviewed, turned back into a draft, marked ready with no new commit."""
         node = pr(review=("2026-12-04T09:00:00Z", HEAD), ready="2026-12-04T10:00:00Z")
         assert why(node) == "marked ready for review again"
+
+    def test_an_approved_head_marked_ready_later_is_left_alone(self):
+        """Approved as a draft, then marked ready: nothing changed to review."""
+        node = pr(
+            review=("2026-12-04T09:00:00Z", HEAD),
+            state="APPROVED",
+            ready="2026-12-04T10:00:00Z",
+        )
+        assert why(node) is None
+        assert rr.decide(node, BOT, MEMBERS, new_commits=False) is None
+
+    def test_an_approval_of_an_older_head_marked_ready_is_requested(self):
+        node = pr(
+            head=HEAD,
+            review=("2026-12-04T09:00:00Z", OLD_HEAD),
+            state="APPROVED",
+            ready="2026-12-04T10:00:00Z",
+        )
+        assert why(node) == "new commits since the last review"
+        assert (
+            rr.decide(node, BOT, MEMBERS, new_commits=False)
+            == "marked ready for review again"
+        )
+
+    def test_other_review_states_on_the_head_marked_ready_are_requested(self):
+        for state in ("CHANGES_REQUESTED", "COMMENTED", "DISMISSED"):
+            node = pr(
+                review=("2026-12-04T09:00:00Z", HEAD),
+                state=state,
+                ready="2026-12-04T10:00:00Z",
+            )
+            assert why(node) == "marked ready for review again", state
+
+    def test_never_reviewed_and_marked_ready_is_requested(self):
+        assert why(pr(ready="2026-12-04T10:00:00Z")) == "marked ready for review"
+
+    def test_the_query_asks_for_the_review_state(self):
+        assert "nodes { state submittedAt" in rr.QUERY
 
     def test_a_ready_event_before_the_review_is_not_new(self):
         node = pr(review=("2026-12-04T10:00:00Z", HEAD), ready="2026-12-04T09:00:00Z")
