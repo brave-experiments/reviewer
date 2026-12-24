@@ -22,7 +22,10 @@ A PR gets a request when all of these hold:
         does: the sweep still reviews a push, but nothing is requested for it,
         so the review is not mistaken for a person asking about their fix; or
       - it was marked ready for review after the reviewer's last review (a draft
-        that comes back).
+        that comes back), unless that review was an approval of the current head:
+        nothing changed since the approval, so asking again would only repeat it.
+        A change request, comment or dismissed review on the same head is asked
+        again, since marking ready after one is plausibly a request for another look.
 
 GitHub drops the reviewer from the requested reviewers the moment it submits a
 review, so the queue is GitHub's, not a file here: a PR that was answered stays
@@ -74,7 +77,7 @@ query($owner: String!, $name: String!, $reviewer: String!, $cursor: String) {
         }
         reviews(author: $reviewer, last: 1,
                 states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
-          nodes { submittedAt commit { oid } }
+          nodes { state submittedAt commit { oid } }
         }
         timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {
           nodes { ... on ReadyForReviewEvent { createdAt } }
@@ -168,6 +171,10 @@ def decide(pr, reviewer, members, new_commits=True):
     last = reviews[-1]
     if new_commits and (last.get("commit") or {}).get("oid") != pr.get("headRefOid"):
         return "new commits since the last review"
+    if last.get("state") == "APPROVED" and (last.get("commit") or {}).get(
+        "oid"
+    ) == pr.get("headRefOid"):
+        return None
     # ISO 8601 UTC timestamps compare correctly as strings.
     if ready and ready > (last.get("submittedAt") or ""):
         return "marked ready for review again"
