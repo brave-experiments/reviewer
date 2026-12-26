@@ -33,7 +33,10 @@ def fetch_pr_diff(repo, pr_number, log=None):
     result = subprocess.run(
         ["gh", "pr", "diff", "--repo", repo, str(pr_number)],
         capture_output=True,
-        text=True,
+        # The diff carries the changed files' bytes, which need not be UTF-8.
+        # Escaping keeps lines that differ only in such a byte different.
+        encoding="utf-8",
+        errors="backslashreplace",
         timeout=120,
     )
     if result.returncode == 0:
@@ -59,7 +62,9 @@ def fetch_diff_by_file(repo, pr_number):
             ".[]",
         ],
         capture_output=True,
-        text=True,
+        # JSON, where a \xNN escape would not parse.
+        encoding="utf-8",
+        errors="replace",
         timeout=600,
     )
     if result.returncode != 0:

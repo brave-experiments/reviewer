@@ -174,6 +174,30 @@ class TestDiffPastTheFileLimit:
             prep.fetch_diff(1)
         assert len(calls) == 1
 
+    @pytest.mark.parametrize(
+        "too_large,expected",
+        [(False, "+a\\xf6b\n+a\\xf7b\n"), (True, "+a\ufffdb\n+a\ufffdb\n")],
+    )
+    def test_bytes_that_are_not_utf8_do_not_stop_the_fetch(
+        self, pr_diff, tmp_path, monkeypatch, too_large, expected
+    ):
+        """A real process, so the decoding is the one subprocess does."""
+        gh = tmp_path / "gh"
+        gh.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"if {too_large} and sys.argv[1] == 'pr':\n"
+            "    sys.exit('HTTP 406: too_large')\n"
+            "out = sys.stdout.buffer\n"
+            "if sys.argv[1] == 'pr':\n"
+            "    out.write(b'+a\\xf6b\\n+a\\xf7b\\n')\n"
+            "else:\n"
+            '    out.write(b\'{"filename": "a", "patch": "+a\\xf6b\\\\n+a\\xf7b"}\\n\')\n'
+        )
+        gh.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        assert expected in pr_diff.fetch_pr_diff("o/r", 1)
+
     def test_headers_follow_the_status(self, prep, pr_diff):
         added = pr_diff.file_section(
             {"filename": "n.cc", "status": "added", "patch": "@@ -0,0 +1 @@\n+x"}
