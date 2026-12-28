@@ -9,9 +9,15 @@ Usage:
   update-cache.py <pr_number> <head_ref_oid>            # Update SHA only
   update-cache.py <pr_number> <head_ref_oid> --approve   # Update SHA + mark approved
   update-cache.py <pr_number> <head_ref_oid> --file-hashes=<path>   # + per-file hashes
+  update-cache.py <pr_number> <head_ref_oid> --deferred=<path>      # + findings left unposted
 
 With --approve and --file-hashes the hashes are also kept as `_approved_files`:
 the patch the bot approved. An approval without hashes clears that record.
+
+`--deferred` names a JSON file `{"add": [finding, ...], "remove": [key, ...]}`:
+the findings a review validated but left out, kept in `_deferred` for a later
+review to post (see lib/deferred.py), and the keys of those it has posted since.
+Stored findings whose file's patch has changed since are dropped.
 """
 
 import json
@@ -22,6 +28,7 @@ from datetime import datetime, timezone
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 _bot_dir = os.path.join(_script_dir, "..", "..", "..")
 sys.path.insert(0, os.path.join(_bot_dir, "scripts"))
+from lib.deferred import MAX_FINDINGS_PER_PR, MAX_PRS, finding_key, still_valid
 from lib.file_lock import locked_json_update
 from lib.load_config import load_config, require_config, state_path
 
@@ -40,10 +47,14 @@ pr_number = args[0]
 head_ref_oid = args[1]
 approve = "--approve" in flags
 file_hashes = None
+deferred = None
 for flag in flags:
     if flag.startswith("--file-hashes="):
         with open(flag.split("=", 1)[1]) as f:
             file_hashes = json.load(f)
+    elif flag.startswith("--deferred="):
+        with open(flag.split("=", 1)[1]) as f:
+            deferred = json.load(f)
 
 # Oldest entries go first: a PR that stops moving stops being reviewed.
 MAX_FILE_HASH_ENTRIES = 500
@@ -82,6 +93,29 @@ with locked_json_update(cache_path) as cache:
         while len(files) > MAX_FILE_HASH_ENTRIES:
             files.pop(next(iter(files)))
         cache["_files"] = files
+
+    if deferred is not None:
+        stored = cache.get("_deferred", {})
+        entry = stored.pop(pr_number, {"findings": []})
+        hashes = (
+            file_hashes
+            if file_hashes is not None
+            else cache.get("_files", {}).get(pr_number, {})
+        )
+        gone = set(deferred.get("remove", []))
+        kept = {
+            finding_key(f): f
+            for f in still_valid(entry["findings"], hashes)
+            if finding_key(f) not in gone
+        }
+        for f in deferred.get("add", []):
+            kept[finding_key(f)] = dict(f, file_hash=hashes.get(f["file"]))
+        findings = list(kept.values())[-MAX_FINDINGS_PER_PR:]
+        if findings:
+            stored[pr_number] = {"head": head_ref_oid, "findings": findings}
+        while len(stored) > MAX_PRS:
+            stored.pop(next(iter(stored)))
+        cache["_deferred"] = stored
 
 _config = load_config()
 _pr_repo = require_config(_config, "project.prRepository")

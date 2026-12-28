@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +29,7 @@ BOT_DIR = os.path.join(SCRIPT_DIR, "..", "..", "..")
 BOT_DIR = os.path.normpath(BOT_DIR)
 
 sys.path.insert(0, os.path.join(BOT_DIR, "scripts"))
+from lib.deferred import finding_key, still_valid
 from lib.load_config import (
     load_config,
     load_profile,
@@ -157,26 +159,73 @@ def correct_line_for_diff(repo, pr_number, file_path, line):
     return best_line
 
 
-def update_cache(pr_number, head_ref_oid, approve=False, file_hashes_file=None):
+def update_cache(
+    pr_number,
+    head_ref_oid,
+    approve=False,
+    file_hashes_file=None,
+    deferred_file=None,
+):
     """Update the review cache for a PR."""
     cmd = ["python3", UPDATE_CACHE, str(pr_number), head_ref_oid]
     if approve:
         cmd.append("--approve")
     if file_hashes_file:
         cmd.append(f"--file-hashes={file_hashes_file}")
+    if deferred_file:
+        cmd.append(f"--deferred={deferred_file}")
     rc, out, err = run_cmd(cmd)
     if rc != 0:
         log(f"WARNING: cache update failed for PR #{pr_number}: {err}")
     return rc == 0
 
 
-def prioritize_violations(violations, limit=MAX_COMMENTS_PER_PR):
+def load_deferred(pr_number, file_hashes_file):
+    """The findings an earlier review left out of PR `pr_number` that still hold:
+    those whose file's patch is the one they were found in."""
+    try:
+        with open(CACHE_PATH) as f:
+            entry = json.load(f).get("_deferred", {}).get(str(pr_number))
+        with open(file_hashes_file or "") as f:
+            hashes = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return []
+    return still_valid(entry["findings"], hashes) if entry else []
+
+
+def write_deferred(pr_number, head_sha, file_hashes_file, add=(), remove=()):
+    """Record in the cache the findings a review left out, and those it has posted since."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump({"add": list(add), "remove": list(remove)}, f)
+    try:
+        return update_cache(
+            pr_number,
+            head_sha,
+            file_hashes_file=file_hashes_file,
+            deferred_file=f.name,
+        )
+    finally:
+        os.unlink(f.name)
+
+
+def prioritize_violations(
+    violations, limit=MAX_COMMENTS_PER_PR, nit_threshold=NITS_THRESHOLD
+):
     """Sort and cap violations per the rules.
+
+    Nits are left out when `nit_threshold` or more higher-severity comments are
+    kept; a nit_threshold of None keeps them whenever a slot is free.
 
     Returns (kept, dropped_count).
     """
+    kept, dropped = split_violations(violations, limit, nit_threshold)
+    return kept, len(dropped)
+
+
+def split_violations(violations, limit, nit_threshold):
+    """Sort and cap violations. Returns (kept, dropped) as lists."""
     if not violations:
-        return [], 0
+        return [], []
 
     # Sort by severity
     violations.sort(key=lambda v: SEVERITY_ORDER.get(v.get("severity", "low"), 2))
@@ -193,15 +242,15 @@ def prioritize_violations(violations, limit=MAX_COMMENTS_PER_PR):
         kept.extend(medium[:remaining_slots])
         remaining_slots = limit - len(kept)
 
-    # Only include low (nits) if fewer than NITS_THRESHOLD higher-severity comments
     higher_count = len(high) + min(len(medium), limit - len(high))
-    if higher_count < NITS_THRESHOLD and remaining_slots > 0:
+    if (nit_threshold is None or higher_count < nit_threshold) and remaining_slots > 0:
         kept.extend(low[:remaining_slots])
 
-    total_input = len(violations)
-    dropped = total_input - len(kept)
-    if dropped > 0:
-        log(f"CAPPED: dropped {dropped} violations (kept {len(kept)} most important)")
+    dropped = [v for v in violations if not any(v is k for k in kept)]
+    if dropped:
+        log(
+            f"CAPPED: dropped {len(dropped)} violations (kept {len(kept)} most important)"
+        )
     return kept, dropped
 
 
@@ -808,6 +857,62 @@ def pr_link(repo, number, title=None):
     return link
 
 
+def finish_violations(violations, existing_comments, reviewer_username):
+    """Ready violations for posting: check and embed their rule links, open each
+    comment with its severity, drop what the bot already said, add the proof."""
+    for v in violations:
+        validate_rule_link(v)
+    for v in violations:
+        embed_rule_link_in_comment(v)
+        label_severity(v)
+    violations = deduplicate_violations(
+        violations, existing_comments, reviewer_username
+    )
+    for v in violations:
+        embed_proof_in_comment(v)
+    return violations
+
+
+def attempt_approval(result, pr_data, repo, reviewer_username, link):
+    """Approve the PR when the bot may, and record the outcome in `result`."""
+    number = pr_data["number"]
+    head_sha = pr_data.get("headRefOid", "")
+    can_approve = check_can_approve(
+        number,
+        reviewer_username,
+        reapprove=bool(pr_data.get("reviewRequested")),
+        unresolved_ok=True,
+    )
+    if can_approve and pr_data.get("author") == reviewer_username:
+        # GitHub refuses an approval from the PR's own author, and an
+        # overall comment is not an acceptable substitute.
+        result["status"] = "approved"
+        log(f"AUTO: {link} - no violations, own PR, nothing posted")
+    elif can_approve:
+        approval_url = submit_approval(repo, number)
+        if approval_url is not None:
+            update_cache(
+                number,
+                head_sha,
+                approve=True,
+                file_hashes_file=pr_data.get("fileHashesFile"),
+            )
+            result["status"] = "approved"
+            result["review_url"] = approval_url
+            log(f"APPROVE: {link} - no violations, approved")
+            enqueue_when_approved(number)
+        else:
+            result["status"] = "skipped"
+            log(f"AUTO: {link} - SKIPPED: approval submission failed")
+    else:
+        # Can't approve but no violations to post
+        result["status"] = "approved"  # Effectively clean
+        log(f"AUTO: {link} - no violations")
+        # This bot approved earlier, and the other may have approved
+        # since: the script checks every account.
+        enqueue_when_approved(number)
+
+
 def process_pr(pr_data, repo, reviewer_username, auto_mode):
     """Process a single PR. Returns result dict."""
     number = pr_data["number"]
@@ -833,26 +938,17 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
         # 3. Deduplicate within batch (cross-chunk duplicates)
         violations = deduplicate_batch_violations(violations)
 
-        # 4. Prioritize and cap
-        violations, dropped = prioritize_violations(violations)
-
-        # 5. Validate rule links
-        for v in violations:
-            validate_rule_link(v)
-
-        # 6. Embed rule_link into draft_comment for clickable links, and open
-        # it with the severity
-        for v in violations:
-            embed_rule_link_in_comment(v)
-            label_severity(v)
-
-        # 7. Deduplicate against existing comments
-        existing_comments = fetch_existing_comments(repo, number)
-        violations = deduplicate_violations(
-            violations, existing_comments, reviewer_username
+        # 4. Prioritize and cap. What is left out is kept for a later review.
+        violations, dropped = split_violations(
+            violations, MAX_COMMENTS_PER_PR, NITS_THRESHOLD
         )
-        for v in violations:
-            embed_proof_in_comment(v)
+        fresh = {finding_key(v) for v in dropped}
+        if auto_mode and dropped:
+            write_deferred(number, head_sha, pr_data.get("fileHashesFile"), add=dropped)
+
+        # 5-7. Validate links, label, and leave out what is already said.
+        existing_comments = fetch_existing_comments(repo, number)
+        violations = finish_violations(violations, existing_comments, reviewer_username)
 
         # The comments the bot left earlier: resolve what the code now
         # answers, and keep the rest in the verdict. The approval gate below
@@ -862,6 +958,31 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
             log(f"RESOLVED: {t.get('path')}:{t.get('line')} — addressed")
         for t in still_open:
             log(f"STILL OPEN: {t.get('path')}:{t.get('line')} — {t.get('reason')}")
+
+        # With nothing blocking left to say, the nits an earlier review left out
+        # are said now: no later review would read their lines again.
+        released = []
+        if auto_mode and not still_open and not blocks_merge(violations, []):
+            waiting = [
+                v
+                for v in load_deferred(number, pr_data.get("fileHashesFile"))
+                if finding_key(v) not in fresh
+            ]
+            released = finish_violations(
+                list(waiting), existing_comments, reviewer_username
+            )
+            released = released[: max(0, MAX_COMMENTS_PER_PR - len(violations))]
+            unposted = {finding_key(v) for v in waiting} - {
+                finding_key(v) for v in released
+            }
+            if unposted:
+                write_deferred(
+                    number,
+                    head_sha,
+                    pr_data.get("fileHashesFile"),
+                    remove=unposted,
+                )
+            violations = violations + released
 
         answering = False
         if not violations and still_open:
@@ -897,40 +1018,7 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
             # each one is addressed. Whether GitHub shows it resolved is not
             # the question, and the bot often cannot resolve its own threads
             # (triage access), which would withhold every approval.
-            can_approve = check_can_approve(
-                number,
-                reviewer_username,
-                reapprove=bool(pr_data.get("reviewRequested")),
-                unresolved_ok=True,
-            )
-            if can_approve and pr_data.get("author") == reviewer_username:
-                # GitHub refuses an approval from the PR's own author, and an
-                # overall comment is not an acceptable substitute.
-                result["status"] = "approved"
-                log(f"AUTO: {link} - no violations, own PR, nothing posted")
-            elif can_approve:
-                approval_url = submit_approval(repo, number)
-                if approval_url is not None:
-                    update_cache(
-                        number,
-                        head_sha,
-                        approve=True,
-                        file_hashes_file=pr_data.get("fileHashesFile"),
-                    )
-                    result["status"] = "approved"
-                    result["review_url"] = approval_url
-                    log(f"APPROVE: {link} - no violations, approved")
-                    enqueue_when_approved(number)
-                else:
-                    result["status"] = "skipped"
-                    log(f"AUTO: {link} - SKIPPED: approval submission failed")
-            else:
-                # Can't approve but no violations to post
-                result["status"] = "approved"  # Effectively clean
-                log(f"AUTO: {link} - no violations")
-                # This bot approved earlier, and the other may have approved
-                # since: the script checks every account.
-                enqueue_when_approved(number)
+            attempt_approval(result, pr_data, repo, reviewer_username, link)
             return result
 
         if auto_mode:
@@ -946,6 +1034,18 @@ def process_pr(pr_data, repo, reviewer_username, auto_mode):
             result["status"] = "posted"
             result["comments_posted"] = posted
             result["review_url"] = review_url or ""
+            if released and posted:
+                write_deferred(
+                    number,
+                    head_sha,
+                    pr_data.get("fileHashesFile"),
+                    remove={finding_key(v) for v in released},
+                )
+                if not blocking and not still_open and not answering:
+                    # Nits do not block a merge, and the earlier comments that
+                    # did are answered: the PR is approved as it would have
+                    # been had the nits been posted the first time.
+                    attempt_approval(result, pr_data, repo, reviewer_username, link)
             if answering and not posted:
                 # Every line left the diff: no review went in, so the request
                 # is still open and this must not read as answered.

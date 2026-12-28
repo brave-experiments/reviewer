@@ -133,7 +133,11 @@ def select(pr, violations, existing_comments, bp_dir, reviewer_username=None):
     violations = _post.deduplicate_violations(
         violations, existing_comments, reviewer_username
     )
-    kept, _ = _post.prioritize_violations(violations, limit=CANDIDATE_LIMIT)
+    # Nits are not weighed against the higher-severity candidates yet: the
+    # validator may drop those, and post-review.py weighs what it keeps.
+    kept, _ = _post.prioritize_violations(
+        violations, limit=CANDIDATE_LIMIT, nit_threshold=None
+    )
     return kept
 
 
