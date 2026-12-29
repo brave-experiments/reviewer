@@ -25,6 +25,9 @@ def sel():
     )
 
 
+WORDS = ["amber", "basalt", "cobalt", "dahlia", "ember", "fennel", "garnet", "heron"]
+
+
 def finding(n, severity, file="a.cc"):
     return {
         "file": file,
@@ -33,7 +36,9 @@ def finding(n, severity, file="a.cc"):
         "rule": f"rule {n}",
         "rule_link": f"{URL}/{n}.md",
         "issue": "i",
-        "draft_comment": f"comment {n}",
+        "draft_comment": " ".join(
+            f"{WORDS[(n * k + k) % len(WORDS)]}{n}" for k in (1, 2, 3, 5)
+        ),
     }
 
 
@@ -116,7 +121,7 @@ class TestUpdateCache:
     def test_a_finding_is_kept_with_the_hash_of_its_file(self, bot):
         stored = self.run(bot, {"a.cc": "h1"}, {"add": [finding(1, "low")]})
         [kept] = stored["7"]["findings"]
-        assert kept["file_hash"] == "h1" and kept["draft_comment"] == "comment 1"
+        assert kept["file_hash"] == "h1" and kept["draft_comment"].startswith("cobalt1")
 
     def test_findings_accumulate_across_reviews(self, bot):
         self.run(bot, {"a.cc": "h1"}, {"add": [finding(1, "low")]})
@@ -256,3 +261,104 @@ class TestProcessPr:
         assert run["posted"] == [] and run["events"] == ["approve"]
         assert result["status"] == "approved"
         assert [k.split(":")[1] for k in run["removed"]] == ["9"]
+
+
+class TestRounds:
+    """A nit is said once however many reviews follow."""
+
+    PR = TestProcessPr.PR
+
+    @pytest.fixture
+    def rounds(self, post, monkeypatch):
+        cache = {"findings": {}}
+        said = []
+        monkeypatch.setattr(post, "update_cache", lambda *a, **k: None)
+        monkeypatch.setattr(post, "check_can_approve", lambda n, b, **k: True)
+        monkeypatch.setattr(post, "validate_rule_link", lambda v: True)
+        monkeypatch.setattr(post, "settle_open_threads", lambda threads: ([], []))
+        monkeypatch.setattr(post, "enqueue_when_approved", lambda n: None)
+        monkeypatch.setattr(post, "submit_approval", lambda repo, n: "url")
+        monkeypatch.setattr(
+            post,
+            "fetch_existing_comments",
+            lambda r, n: [
+                {"path": v["file"], "line": v["line"], "body": v["draft_comment"]}
+                for v in said
+            ],
+        )
+        monkeypatch.setattr(
+            post,
+            "load_deferred",
+            lambda n, f: [dict(v, file_hash="h") for v in cache["findings"].values()],
+        )
+
+        def write(n, sha, f, add=(), remove=()):
+            for v in add:
+                cache["findings"][post.finding_key(v)] = v
+            for key in remove:
+                cache["findings"].pop(key, None)
+
+        monkeypatch.setattr(post, "write_deferred", write)
+
+        def post_batch(repo, n, vs, sha, event="COMMENT"):
+            said.extend(vs)
+            return "url", len(vs)
+
+        monkeypatch.setattr(post, "post_batch_review", post_batch)
+
+        def go(violations):
+            return post.process_pr(
+                dict(self.PR, violations=violations), "o/r", "bot", True
+            )
+
+        return cache, said, go
+
+    def test_a_nit_is_posted_in_one_round_and_never_again(self, rounds):
+        cache, said, go = rounds
+        nit = finding(9, "low")
+        go(mediums() + [nit])
+        assert len(cache["findings"]) == 1 and len(said) == 3
+        go([])
+        assert [v["line"] for v in said].count(9) == 1 and cache["findings"] == {}
+        go([])
+        go([])
+        assert [v["line"] for v in said].count(9) == 1
+
+    def test_a_nit_found_again_after_it_was_said_is_not_said_twice(self, rounds):
+        cache, said, go = rounds
+        nit = finding(9, "low")
+        go(mediums() + [nit])
+        go([])
+        go(mediums(1) + [dict(nit)])
+        assert [v["line"] for v in said].count(9) == 1
+
+
+class TestDedupIgnoresBoilerplate:
+    def comment(self, text):
+        return {
+            "path": "a.cc",
+            "line": 1,
+            "body": f"**Severity: Medium**\n\n{text} ([rule](https://github.com/o/r/blob/master/docs/rules/1.md))",
+        }
+
+    def nit(self, text):
+        return {
+            "file": "a.cc",
+            "line": 9,
+            "issue": "",
+            "draft_comment": f"**Severity: Low**\n\n{text} ([rule](https://github.com/o/r/blob/master/docs/rules/2.md))",
+        }
+
+    def test_a_link_and_a_label_alone_do_not_make_a_repeat(self, post):
+        kept = post.deduplicate_violations(
+            [self.nit("Inherit from the self deleting base")],
+            [self.comment("Mark the constructor explicit")],
+        )
+        assert len(kept) == 1
+
+    def test_the_same_words_still_make_a_repeat(self, post):
+        kept = post.deduplicate_violations(
+            [self.nit("Mark the constructor explicit")],
+            [self.comment("Mark the constructor explicit")],
+        )
+        assert kept == []

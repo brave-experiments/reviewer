@@ -501,8 +501,10 @@ def deduplicate_batch_violations(violations):
 
 
 def _words(text):
-    """The words of `text` long enough to say something, lowercased."""
-    return set(re.findall(r"[a-z0-9_]{4,}", (text or "").lower()))
+    """The words of `text` long enough to say something, lowercased. Links and
+    the severity label open every comment alike, so they say nothing about it."""
+    text = re.sub(r"https?://[^\s)]+|\*\*Severity: \w+\*\*", " ", text or "")
+    return set(re.findall(r"[a-z0-9_]{4,}", text.lower()))
 
 
 def _repeats(violation, comment):
