@@ -201,7 +201,7 @@ class TestProcessPr:
         monkeypatch.setattr(
             post,
             "submit_approval",
-            lambda repo, n: state["events"].append("approve") or "url",
+            lambda repo, n, sha: state["events"].append("approve") or "url",
         )
         state["go"] = lambda violations: post.process_pr(
             dict(self.PR, violations=violations), "o/r", "bot", True

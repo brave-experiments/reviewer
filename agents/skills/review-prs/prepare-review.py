@@ -1196,9 +1196,13 @@ def enqueue_when_approved(pr_number):
 
 
 def submit_approve(pr_number, head_sha):
-    """Submit APPROVE review and mark as approved in cache."""
-    # Submit APPROVE
-    approve_input = json.dumps({"event": "APPROVE", "body": ""})
+    """Submit an APPROVE review of head_sha and mark it approved in the cache.
+
+    The approval names the commit that was reviewed, as in post-review.py's
+    submit_approval: GitHub would otherwise record it on whatever the head is
+    when it is submitted.
+    """
+    approve_input = json.dumps({"event": "APPROVE", "body": "", "commit_id": head_sha})
     result = subprocess.run(
         [
             "gh",
