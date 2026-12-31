@@ -809,7 +809,7 @@ class TestProcessPr:
             post, "check_can_approve", lambda n, b, reapprove=False, **k: reapprove
         )
         monkeypatch.setattr(
-            post, "submit_approval", lambda r, n: sent.update(approve=n) or "u"
+            post, "submit_approval", lambda r, n, sha: sent.update(approve=n) or "u"
         )
         monkeypatch.setattr(
             post,
@@ -1249,7 +1249,9 @@ class TestVerdict:
         monkeypatch.setattr(post, "fetch_existing_comments", lambda r, n: [])
         monkeypatch.setattr(post, "check_can_approve", lambda n, b, **k: True)
         monkeypatch.setattr(
-            post, "submit_approval", lambda repo, n: sent.update(approve=True) or "url"
+            post,
+            "submit_approval",
+            lambda repo, n, sha: sent.update(approve=True) or "url",
         )
         monkeypatch.setattr(
             post,
@@ -1396,7 +1398,7 @@ class TestCleanReviewOfTheBotsOwnPr:
         monkeypatch.setattr(post, "fetch_existing_comments", lambda r, n: [])
         monkeypatch.setattr(post, "check_can_approve", lambda n, b, **k: True)
         monkeypatch.setattr(
-            post, "submit_approval", lambda repo, n: reviews.append(n) or "url"
+            post, "submit_approval", lambda repo, n, sha: reviews.append(n) or "url"
         )
         return reviews
 
@@ -2016,7 +2018,7 @@ class TestCleanReviewTheGateRefuses:
             post, "check_can_approve", lambda n, b, reapprove=False, **k: reapprove
         )
         monkeypatch.setattr(
-            post, "submit_approval", lambda repo, n: approved.append(n) or "u"
+            post, "submit_approval", lambda repo, n, sha: approved.append(n) or "u"
         )
         pr = dict(self.PR, reviewRequested=True)
         result = post.process_pr(pr, "o/r", "bot", True)
@@ -2033,7 +2035,7 @@ class TestCleanReviewTheGateRefuses:
         monkeypatch.setattr(
             post, "check_can_approve", lambda n, b, **k: asked.append(k) or True
         )
-        monkeypatch.setattr(post, "submit_approval", lambda repo, n: "u")
+        monkeypatch.setattr(post, "submit_approval", lambda repo, n, sha: "u")
         monkeypatch.setattr(post, "resolve_review_thread", lambda t: False)
         pr = dict(self.PR, open_threads=[{"thread_id": "t", "addressed": True}])
         result = post.process_pr(pr, "o/r", "bot", True)
@@ -2207,7 +2209,7 @@ class TestEarlierComments:
         monkeypatch.setattr(
             post,
             "submit_approval",
-            lambda repo, n: sent.update(approve=True) or "url",
+            lambda repo, n, sha: sent.update(approve=True) or "url",
         )
         monkeypatch.setattr(
             post,
@@ -2838,3 +2840,34 @@ class TestProofInTheComment:
         v = {"draft_comment": "Wrong."}
         post.embed_proof_in_comment(v)
         assert v["draft_comment"] == "Wrong."
+
+
+class TestApprovalNamesTheReviewedCommit:
+    """An approval says which commit it approves. Without commit_id GitHub puts
+    it on the head at submission, which may be a push the review never read."""
+
+    def test_post_review_approves_the_commit_it_was_given(self, post, monkeypatch):
+        sent = []
+        monkeypatch.setattr(
+            post,
+            "run_cmd",
+            lambda args, input_data, **kw: (
+                sent.append(json.loads(input_data)) or (0, "{}", "")
+            ),
+        )
+        post.submit_approval("o/r", 42, "abc")
+        assert sent == [{"event": "APPROVE", "commit_id": "abc"}]
+
+    def test_a_cached_pr_is_approved_at_the_commit_it_was_cached_at(
+        self, prep, monkeypatch
+    ):
+        sent = []
+
+        def run(args, input=None, **kw):
+            if input is not None:
+                sent.append(json.loads(input))
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+
+        monkeypatch.setattr(prep.subprocess, "run", run)
+        assert prep.submit_approve(42, "abc")
+        assert sent == [{"event": "APPROVE", "body": "", "commit_id": "abc"}]

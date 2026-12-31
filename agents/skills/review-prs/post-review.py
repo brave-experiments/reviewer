@@ -785,9 +785,14 @@ def settle_open_threads(threads):
     return resolved, still_open
 
 
-def submit_approval(repo, pr_number):
-    """Submit an APPROVE review. Returns html_url or None."""
-    payload = json.dumps({"event": "APPROVE"})
+def submit_approval(repo, pr_number, head_sha):
+    """Submit an APPROVE review of head_sha. Returns html_url or None.
+
+    The approval names the commit that was reviewed. Without commit_id GitHub
+    records it on the PR's head when it is submitted, which is a commit the
+    review never read if the author pushed while it ran.
+    """
+    payload = json.dumps({"event": "APPROVE", "commit_id": head_sha})
     rc, out, err = run_cmd(
         [
             "gh",
@@ -889,7 +894,7 @@ def attempt_approval(result, pr_data, repo, reviewer_username, link):
         result["status"] = "approved"
         log(f"AUTO: {link} - no violations, own PR, nothing posted")
     elif can_approve:
-        approval_url = submit_approval(repo, number)
+        approval_url = submit_approval(repo, number, head_sha)
         if approval_url is not None:
             update_cache(
                 number,
